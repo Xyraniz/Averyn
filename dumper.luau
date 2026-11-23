@@ -198,7 +198,7 @@ local CONFIG = {
     CaptureClientRunContextScripts = true,
     -- Preserve the existing ByteFall pipeline, but allow local decompile() as fallback.
     UseExecutorDecompilerFallback = true,
-    LocalDecompilerMaxScripts = 500,
+    LocalDecompilerMaxScripts = 0, -- 0 means no arbitrary limit for accessible client scripts
     LocalDecompilerWorkers = 3,
     LocalDecompilerTimeout = 10,
     LocalDecompilerAbortAfterTimeouts = 4,
@@ -254,6 +254,11 @@ local nativeBase64Encoder =
 local capabilities = {
     writefile = type(writefile) == "function",
     getscriptbytecode = type(getscriptbytecode) == "function",
+    getscripts = type(getscripts) == "function",
+    getrunningscripts = type(getrunningscripts) == "function",
+    getloadedmodules = type(getloadedmodules) == "function",
+    getnilinstances = type(getnilinstances) == "function",
+    getinstances = type(getinstances) == "function",
     decompile = type(decompile) == "function",
     http_request = type(executorRequest) == "function",
     base64_native = type(nativeBase64Encoder) == "function",
@@ -480,6 +485,15 @@ local inventoryToolIds = {
 }
 
 local F = {}
+F.scriptDiscovery = {
+    Active = false, Scanning = false, ByObject = setmetatable({}, { __mode = "k" }),
+    ActorsByObject = setmetatable({}, { __mode = "k" }),
+    ActorContexts = {}, Connections = {}, ProviderStats = {},
+    BytecodeInMemory = setmetatable({}, { __mode = "k" }),
+    Discovered = 0, Dynamic = 0, Detached = 0, OutsideGame = 0,
+    CapturedBytecode = 0,
+    BytecodeFolder = nil, CaptureFailures = 0
+}
 local progressLastLoggedAt = os.clock()
 local progressLastCount = 0
 local progressLastStage = nil
@@ -2511,29 +2525,72 @@ function F.moduleDecompileIgnoreReason(path)
     return nil
 end
 
-function F.registerScript(object, id, name, className, parentId, path, properties)
+function F.addScriptDiscoverySource(record, source)
+    source = source or "Hierarchy"
+    record.DiscoverySources = record.DiscoverySources or {}
+    for _, existing in ipairs(record.DiscoverySources) do
+        if existing == source then return end
+    end
+    record.DiscoverySources[#record.DiscoverySources + 1] = source
+end
+
+function F.registerScriptActor(object, record)
+    local ancestor = F.safeGet(object, "Parent")
+    local steps = 0
+    while ancestor and steps < 128 do
+        if F.safeClassName(ancestor) == "Actor" then
+            local context = F.scriptDiscovery.ActorsByObject[ancestor]
+            if not context then
+                local actorId = F.assignInstanceId(ancestor)
+                context = {
+                    Id = actorId, Name = F.safeName(ancestor),
+                    Path = F.safeFullName(ancestor), ScriptIds = {}
+                }
+                F.scriptDiscovery.ActorsByObject[ancestor] = context
+                F.scriptDiscovery.ActorContexts[#F.scriptDiscovery.ActorContexts + 1] = context
+            end
+            context._seen = context._seen or {}
+            if not context._seen[record.Id] then
+                context._seen[record.Id] = true
+                context.ScriptIds[#context.ScriptIds + 1] = record.Id
+            end
+            record.ActorContext = { Id = context.Id, Path = context.Path }
+            return
+        end
+        ancestor = F.safeGet(ancestor, "Parent")
+        steps = steps + 1
+    end
+end
+
+function F.registerScript(object, id, name, className, parentId, path, properties, discoverySource)
     local bucket = SCRIPT_BUCKETS[className]
-    if not bucket then
-        return
+    if not bucket then return nil end
+    properties = properties or {}
+    local existing = F.scriptDiscovery.ByObject[object]
+    if existing then
+        -- An enumerator can see an object before the tree traversal reaches it.
+        -- Refresh metadata but never add the same script or queue entry twice.
+        existing.Name = name
+        existing.Path = path
+        existing.ParentId = parentId
+        existing.Detached = F.safeGet(object, "Parent") == nil
+        existing.OutsideGame = not F.safeIsDescendantOf(object, game)
+        if properties.Disabled ~= nil then existing.Disabled = properties.Disabled end
+        if properties.Enabled ~= nil then existing.Enabled = properties.Enabled end
+        F.addScriptDiscoverySource(existing, discoverySource)
+        F.registerScriptActor(object, existing)
+        return existing
     end
 
     local record = {
-        Id = id,
-        Name = name,
-        ClassName = className,
-        Path = path,
-        ParentId = parentId
+        Id = id, Name = name, ClassName = className, Path = path,
+        ParentId = parentId, Detached = F.safeGet(object, "Parent") == nil,
+        OutsideGame = not F.safeIsDescendantOf(object, game)
     }
+    F.addScriptDiscoverySource(record, discoverySource)
+    if properties.Disabled ~= nil then record.Disabled = properties.Disabled end
+    if properties.Enabled ~= nil then record.Enabled = properties.Enabled end
 
-    if properties.Disabled ~= nil then
-        record.Disabled = properties.Disabled
-    end
-    if properties.Enabled ~= nil then
-        record.Enabled = properties.Enabled
-    end
-
-    -- RunContext is a property of Script, not a reliable filename or folder hint.
-    -- Resolve it independently even when the snapshot uses selective properties.
     if className == "Script" then
         local runContext, readable = F.safeGet(object, "RunContext")
         if readable and runContext ~= nil then
@@ -2549,14 +2606,21 @@ function F.registerScript(object, id, name, className, parentId, path, propertie
         or (className == "Script" and
             (record.RunContext == "Enum.RunContext.Client" or record.RunContext == "Client"))
 
+    F.scriptDiscovery.ByObject[object] = record
+    F.scriptDiscovery.Discovered = F.scriptDiscovery.Discovered + 1
+    if record.Detached then F.scriptDiscovery.Detached = F.scriptDiscovery.Detached + 1 end
+    if record.OutsideGame then
+        F.scriptDiscovery.OutsideGame = F.scriptDiscovery.OutsideGame + 1
+    end
+    if discoverySource and discoverySource ~= "Hierarchy" then
+        F.scriptDiscovery.Dynamic = F.scriptDiscovery.Dynamic + 1
+    end
+    F.registerScriptActor(object, record)
     table.insert(scriptIndex[bucket], record)
 
     if record.ClientExecutable and CONFIG.DecompileLocalScripts
         and (className == "LocalScript" or CONFIG.CaptureClientRunContextScripts) then
-        table.insert(clientScriptQueue, {
-            Object = object,
-            Record = record
-        })
+        table.insert(clientScriptQueue, { Object = object, Record = record })
         clientDecompileStats.Queued = clientDecompileStats.Queued + 1
         if className == "Script" then
             clientDecompileStats.RunContextClientQueued = clientDecompileStats.RunContextClientQueued + 1
@@ -2566,20 +2630,15 @@ function F.registerScript(object, id, name, className, parentId, path, propertie
     if className == "ModuleScript" and CONFIG.DecompileModuleScripts then
         local ignoreReason = F.moduleDecompileIgnoreReason(path)
         if ignoreReason then
-            record.Decompile = {
-                Status = "Skipped",
-                Reason = ignoreReason
-            }
+            record.Decompile = { Status = "Skipped", Reason = ignoreReason }
             moduleDecompileStats.Skipped = moduleDecompileStats.Skipped + 1
             moduleDecompileStats.Ignored = moduleDecompileStats.Ignored + 1
         else
-            table.insert(moduleScriptQueue, {
-                Object = object,
-                Record = record
-            })
+            table.insert(moduleScriptQueue, { Object = object, Record = record })
             moduleDecompileStats.Queued = moduleDecompileStats.Queued + 1
         end
     end
+    return record
 end
 
 function F.registerValue(object, id, name, className, parentId, path, attributes, tags)
@@ -5927,6 +5986,191 @@ function F.writeSafe(path, contents)
     return true
 end
 
+-- Persistent raw bytecode also protects against a decompiler timeout and a
+-- script that is destroyed before its queued worker can run.
+function F.cacheScriptBytecode(object, record, bytecode)
+    if not record or type(bytecode) ~= "string" or bytecode == "" then return false end
+    if record.Bytecode and record.Bytecode.File then return true end
+    local discovery = F.scriptDiscovery
+    local folder = discovery.BytecodeFolder or (OUTPUT_FOLDER .. "/bytecode")
+    if not F.ensureFolder(folder) then
+        discovery.CaptureFailures = discovery.CaptureFailures + 1
+        return false
+    end
+    discovery.BytecodeFolder = folder
+    local path = string.format("%s/%06d_%s.bin", folder, record.Id,
+        F.sanitizeFileComponent(record.Name))
+    if not F.writeSafe(path, bytecode) then
+        discovery.CaptureFailures = discovery.CaptureFailures + 1
+        return false
+    end
+    record.Bytecode = { File = path, Bytes = #bytecode }
+    -- Some executors provide writefile but not readfile.
+    if type(readfile) ~= "function" then
+        discovery.BytecodeInMemory[object] = bytecode
+    end
+    discovery.CapturedBytecode = discovery.CapturedBytecode + 1
+    return true
+end
+
+function F.captureEarlyScriptBytecode(object, record)
+    if not capabilities.getscriptbytecode or not record then return end
+    if not ((record.ClientExecutable and CONFIG.DecompileLocalScripts)
+        or (record.ClassName == "ModuleScript" and CONFIG.DecompileModuleScripts
+            and not record.Decompile)) then return end
+    if record.Bytecode and record.Bytecode.File then return end
+    local ok, bytecode = pcall(getscriptbytecode, object)
+    if ok and type(bytecode) == "string" and #bytecode > 0 then
+        -- Capture synchronously, before the engine can remove a transient script.
+        F.cacheScriptBytecode(object, record, bytecode)
+    end
+end
+
+function F.discoverScript(object, source, urgent)
+    if typeof(object) ~= "Instance" then return end
+    if object == selectionGui or (selectionGui and F.safeIsDescendantOf(object, selectionGui)) then
+        return
+    end
+    local className = F.safeClassName(object)
+    if not SCRIPT_BUCKETS[className] then return end
+    local path = F.safeFullName(object)
+    if CONFIG.SkipEngineInternals and
+        (path:sub(1, 13) == "game.CoreGui."
+        or path == "game.CoreGui"
+        or path:sub(1, 18) == "game.CorePackages."
+        or path == "game.CorePackages") then return end
+    local parent = F.safeGet(object, "Parent")
+    local id = F.assignInstanceId(object)
+    local record = F.registerScript(object, id, F.safeName(object), className,
+        parent and F.assignInstanceId(parent) or nil, path, {}, source)
+    if record and urgent then F.captureEarlyScriptBytecode(object, record) end
+end
+
+function F.discoverDetachedSubtree(root, source, urgent)
+    if typeof(root) ~= "Instance" then return end
+    local ok, children = pcall(function() return root:GetDescendants() end)
+    if not ok or type(children) ~= "table" then return end
+    for index, object in ipairs(children) do
+        F.discoverScript(object, source, true)
+        if not urgent and index % 256 == 0 then task.wait() end
+    end
+end
+
+function F.scanScriptProviders(phase)
+    local discovery = F.scriptDiscovery
+    if not discovery.Active or discovery.Scanning then return end
+    discovery.Scanning = true
+    local ok, failure = pcall(function()
+        local providers = {
+            { "getscripts", getscripts },
+            { "getrunningscripts", getrunningscripts },
+            { "getloadedmodules", getloadedmodules },
+            { "getnilinstances", getnilinstances },
+            { "getinstances", getinstances }
+        }
+        for _, provider in ipairs(providers) do
+            if not discovery.Active then break end
+            local name, reader = provider[1], provider[2]
+            if type(reader) == "function" then
+                local success, objects = pcall(reader)
+                local stat = discovery.ProviderStats[name] or { Calls = 0, Found = 0, Errors = 0 }
+                discovery.ProviderStats[name] = stat
+                stat.Calls = stat.Calls + 1
+                if success and type(objects) == "table" then
+                    local visited = 0
+                    for _, object in pairs(objects) do
+                        if not discovery.Active then break end
+                        visited = visited + 1
+                        if typeof(object) == "Instance" then
+                            if SCRIPT_BUCKETS[F.safeClassName(object)] then
+                                F.discoverScript(object, name, true)
+                                stat.Found = stat.Found + 1
+                            elseif name == "getnilinstances" then
+                                -- A nil-parent Actor / Model can own still-accessible scripts.
+                                local class = F.safeClassName(object)
+                                if class == "Actor" or class == "Model" or class == "Folder"
+                                    or class == "Tool" or class == "ScreenGui" then
+                                    F.discoverDetachedSubtree(object, name .. ":subtree", false)
+                                end
+                            end
+                        end
+                        if visited % 256 == 0 then task.wait() end
+                    end
+                else
+                    stat.Errors = stat.Errors + 1
+                    if stat.Errors == 1 then
+                        F.recordWarning("ScriptDiscovery:" .. name, nil,
+                            F.sanitizeString(success and "API returned an invalid collection" or objects))
+                    end
+                end
+            end
+        end
+    end)
+    discovery.Scanning = false
+    if not ok then F.recordWarning("ScriptDiscovery:" .. tostring(phase), nil, failure) end
+end
+
+function F.startScriptDiscovery()
+    if not (SELECTION.Scripts or SELECTION.LocalSources or SELECTION.ModuleSources
+        or SELECTION.InteractionResearch) then return end
+    local discovery = F.scriptDiscovery
+    discovery.Active = true
+    local function observe(object, label)
+        if not discovery.Active then return end
+        local className = F.safeClassName(object)
+        if SCRIPT_BUCKETS[className] then
+            F.discoverScript(object, label, true)
+        elseif className == "Actor" then
+            F.discoverDetachedSubtree(object,
+                label == "BeforeRemoval" and "BeforeActorRemoval" or "ActorAdded", true)
+        end
+    end
+    for _, signal in ipairs({
+        { "DescendantAdded", "DynamicAdded" },
+        { "DescendantRemoving", "BeforeRemoval" }
+    }) do
+        local ok, connection = pcall(function()
+            return game[signal[1]]:Connect(function(object)
+                observe(object, signal[2])
+            end)
+        end)
+        if ok and connection then
+            discovery.Connections[#discovery.Connections + 1] = connection
+        else
+            F.recordWarning("ScriptDiscoveryEvent", nil, connection)
+        end
+    end
+    task.spawn(function()
+        while discovery.Active do
+            F.scanScriptProviders("Periodic")
+            task.wait(4)
+        end
+    end)
+end
+
+function F.stopScriptDiscovery()
+    local discovery = F.scriptDiscovery
+    if not discovery.Active then return end
+    local deadline = os.clock() + 6
+    while discovery.Scanning and os.clock() < deadline do task.wait(0.05) end
+    if not discovery.Scanning then F.scanScriptProviders("Final") end
+    discovery.Active = false
+    F.disconnectConnections(discovery.Connections)
+end
+
+function F.exportActorContexts()
+    local output = {}
+    for _, actor in ipairs(F.scriptDiscovery.ActorContexts) do
+        output[#output + 1] = {
+            Id = actor.Id, Name = actor.Name, Path = actor.Path,
+            ScriptIds = actor.ScriptIds,
+            Note = "Actor execution context; separate VM inspection depends on executor support"
+        }
+    end
+    return output
+end
+
+
 
 F.avatarInspection = {
     Active = false, Records = {}, LastSignatures = {}, LastSavedAt = 0,
@@ -7961,11 +8205,16 @@ function F.buildModuleDecompileResult(entry, guard)
         }
     end
 
-    local bytecodeOk, bytecode
-    if capabilities.getscriptbytecode then
+    local bytecodeOk, bytecode = false, "getscriptbytecode unavailable"
+    local saved = record.Bytecode and record.Bytecode.File
+    if saved and type(readfile) == "function" then
+        bytecodeOk, bytecode = pcall(readfile, saved)
+    elseif F.scriptDiscovery.BytecodeInMemory[object] then
+        bytecodeOk, bytecode = true, F.scriptDiscovery.BytecodeInMemory[object]
+    end
+    if (not bytecodeOk or type(bytecode) ~= "string" or bytecode == "")
+        and capabilities.getscriptbytecode then
         bytecodeOk, bytecode = pcall(getscriptbytecode, object)
-    else
-        bytecodeOk, bytecode = false, "getscriptbytecode unavailable"
     end
     if guard and guard.Cancelled then
         return nil
@@ -7986,6 +8235,9 @@ function F.buildModuleDecompileResult(entry, guard)
 
     local bytecodeBytes = #bytecode
     local bytecodeDigest = SELECTION.InteractionResearch and F.comparisonDigest(bytecode) or nil
+    -- Persist before the external request; a timeout must not discard the raw code.
+    F.cacheScriptBytecode(object, record, bytecode)
+    F.scriptDiscovery.BytecodeInMemory[object] = nil
     local success, source, statusCode, requestError, attempts
     if capabilities.http_request then
         success, source, statusCode, requestError, attempts = F.requestByteFall(bytecode)
@@ -8055,6 +8307,7 @@ function F.applyModuleDecompileResult(entry, result)
             Method = result.Method,
             BytecodeBytes = result.BytecodeBytes,
             BytecodeDigest = result.BytecodeDigest,
+            BytecodeFile = record.Bytecode and record.Bytecode.File or nil,
             Reason = result.Reason
         }
         moduleDecompileStats.Failed = moduleDecompileStats.Failed + 1
@@ -8086,6 +8339,7 @@ function F.applyModuleDecompileResult(entry, result)
         Method = result.Method,
         BytecodeBytes = result.BytecodeBytes,
         BytecodeDigest = result.BytecodeDigest,
+        BytecodeFile = record.Bytecode and record.Bytecode.File or nil,
         SourceDigest = result.SourceDigest,
         SourceBytes = result.SourceBytes
     }
@@ -8169,6 +8423,7 @@ function F.applyClientDecompileResult(entry, result)
             Method = result.Method,
             BytecodeBytes = result.BytecodeBytes,
             BytecodeDigest = result.BytecodeDigest,
+            BytecodeFile = record.Bytecode and record.Bytecode.File or nil,
             Reason = result.Reason or "client decompilation failed"
         }
         clientDecompileStats.Failed = clientDecompileStats.Failed + 1
@@ -8204,6 +8459,7 @@ function F.applyClientDecompileResult(entry, result)
         Method = result.Method,
         BytecodeBytes = result.BytecodeBytes,
         BytecodeDigest = result.BytecodeDigest,
+        BytecodeFile = record.Bytecode and record.Bytecode.File or nil,
         SourceDigest = result.SourceDigest,
         SourceBytes = result.SourceBytes
     }
@@ -8269,7 +8525,8 @@ function F.decompileQueuedClientScripts(scriptsDocument)
     end)
 
     local maxScripts = math.max(0, math.floor(tonumber(CONFIG.LocalDecompilerMaxScripts) or 0))
-    local total = math.min(#clientScriptQueue, maxScripts)
+    local total = maxScripts > 0 and math.min(#clientScriptQueue, maxScripts)
+        or #clientScriptQueue
     if total < #clientScriptQueue then
         F.markClientScriptsSkipped("LocalDecompilerMaxScripts limit reached", total + 1)
     end
@@ -8301,7 +8558,8 @@ function F.decompileQueuedClientScripts(scriptsDocument)
                     local finished, result, errorText = F.runModuleDecompileWithTimeout(entry, timeoutSeconds)
                     if not finished then
                         local record = entry.Record
-                        record.Decompile = {Status = "TimedOut", Reason = F.compactDecompilerError(errorText)}
+                        record.Decompile = {Status = "TimedOut", Reason = F.compactDecompilerError(errorText),
+                            BytecodeFile = record.Bytecode and record.Bytecode.File or nil}
                         clientDecompileStats.Failed = clientDecompileStats.Failed + 1
                         if record.ClassName == "Script" then
                             clientDecompileStats.RunContextClientFailed = clientDecompileStats.RunContextClientFailed + 1
@@ -8450,7 +8708,8 @@ function F.decompileQueuedModules(scriptsDocument)
                         if record then
                             record.Decompile = {
                                 Status = "TimedOut",
-                                Reason = F.compactDecompilerError(err)
+                                Reason = F.compactDecompilerError(err),
+                                BytecodeFile = record.Bytecode and record.Bytecode.File or nil
                             }
                         end
                         moduleDecompileStats.Failed = moduleDecompileStats.Failed + 1
@@ -8537,6 +8796,10 @@ function F.buildSourceCoverageDocument()
                 Status = status,
                 Method = result and result.Method,
                 File = result and result.File,
+                BytecodeFile = entry.Bytecode and entry.Bytecode.File or nil,
+                ActorContext = entry.ActorContext,
+                OutsideGame = entry.OutsideGame,
+                DiscoverySources = entry.DiscoverySources,
                 Reason = result and result.Reason
             }
         end
@@ -9169,6 +9432,7 @@ function F.run()
     snapshotBusy = true
     checkpointStage("runtime_start")
     runtimeStartedAt = os.clock()
+    F.startScriptDiscovery()
     F.startRuntimeTrace()
     if SELECTION.AvatarInspection then F.startAvatarInspection() end
 
@@ -9205,6 +9469,7 @@ function F.run()
         currentStage = "complete"
         if flushRecovery then flushRecovery(true) end
         if writeDiagnostics then writeDiagnostics("Complete") end
+        F.stopScriptDiscovery()
         F.log("Avatar inspection finished:", AVATAR_INSPECTION_FILE)
         print("dump finished")
         return
@@ -9247,6 +9512,7 @@ function F.run()
             }, "recovery_status.json"))
         end
         if writeDiagnostics then writeDiagnostics("Complete") end
+        F.stopScriptDiscovery()
         F.log("Runtime-only dump finished:", OUTPUT_FOLDER)
         return
     end
@@ -9467,6 +9733,30 @@ function F.run()
         end
     end
 
+    F.stopScriptDiscovery()
+    scriptsDocument.Total = F.totalScriptCount()
+    for _, bucket in pairs(scriptIndex) do F.sortRecordsByPath(bucket) end
+    -- Scripts registered after the first snapshot still need resolvable instance IDs.
+    if SELECTION.Structure then
+        F.writeSafe(INSTANCES_FILE, F.encodeJSON(F.buildInstanceIndex(), "instances_final.json"))
+    end
+    scriptsDocument.ActorContexts = F.exportActorContexts()
+    scriptsDocument.Discovery = {
+        Discovered = F.scriptDiscovery.Discovered,
+        FirstRegisteredByAlternateSource = F.scriptDiscovery.Dynamic,
+        DetachedAtDiscovery = F.scriptDiscovery.Detached,
+        OutsideGameAtDiscovery = F.scriptDiscovery.OutsideGame,
+        BytecodeCaptured = F.scriptDiscovery.CapturedBytecode,
+        BytecodeWriteFailures = F.scriptDiscovery.CaptureFailures,
+        Providers = F.scriptDiscovery.ProviderStats,
+        AvailableAPIs = {
+            getscripts = capabilities.getscripts,
+            getrunningscripts = capabilities.getrunningscripts,
+            getloadedmodules = capabilities.getloadedmodules,
+            getnilinstances = capabilities.getnilinstances,
+            getinstances = capabilities.getinstances
+        }
+    }
     if SELECTION.Scripts or SELECTION.LocalSources or SELECTION.ModuleSources then
         F.writeJSONDocument(SCRIPTS_FILE, scriptsDocument, "scripts_pre_decompile.json", nil, false)
     end
@@ -10191,6 +10481,10 @@ if not runOk then
             F.stopRuntimeTrace()
         end
     end)
+    pcall(function()
+        F.scriptDiscovery.Active = false
+        F.disconnectConnections(F.scriptDiscovery.Connections)
+    end)
 
     pcall(function()
         F.writeSafe(ERRORS_FILE, F.encodeJSON(errors, "errors.json"))
@@ -10393,7 +10687,7 @@ function F.showSelectionWindow()
     local headerTitle = label(header, "AVERYN", 20, lightText, Enum.Font.GothamBold)
     headerTitle.Position = UDim2.fromOffset(60, 5)
     headerTitle.Size = UDim2.new(1, -107, 0, 27)
-    local headerSubtitle = label(header, "D U M P E R   /   3.9", 10, subtleColor, Enum.Font.GothamMedium)
+    local headerSubtitle = label(header, "D U M P E R   /   " .. string.format("%.1f", SCHEMA_VERSION), 10, subtleColor, Enum.Font.GothamMedium)
     headerSubtitle.Position = UDim2.fromOffset(61, 30)
     headerSubtitle.Size = UDim2.new(1, -110, 0, 20)
     local description = label(header, "Client inspection & runtime research", compact and 10 or 11, subtleColor)
