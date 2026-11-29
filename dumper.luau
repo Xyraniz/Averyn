@@ -213,17 +213,12 @@ local CONFIG = {
     ModuleDecompilerProgressEvery = 10,
     ModuleDecompilerCheckpointEvery = 60,
     V38MaxObserved = 1800,
-    V38MaxEvents = 12000,
-    V38MaxAssetIds = 7000,
-    V38MaxReferencesPerAsset = 48,
     V38MaxTags = 100,
     V38MaxDependencyEdges = 6000,
     V38MaxNestedDepth = 4,
     V38MaxNestedItems = 40,
     V38MaxAnimationMarkers = 16,
-    V38MaxMarkerListeners = 1200,
     V38DiscoverAnimationMarkers = true,
-    V38MaxMarkerAssetLookups = 18,
     V38MaxMarkerLookupConcurrent = 2,
     V38EffectGroupWindow = 0.45,
     V38CameraSampleSeconds = 0.2,
@@ -801,7 +796,7 @@ function F.makeInstanceReference(object, allowAssign)
     end
 
     local id = instanceIds[object]
-    if not id and not snapshotFinalized and allowAssign then
+    if not id and allowAssign then
         id = F.assignInstanceId(object)
     end
 
@@ -2088,7 +2083,7 @@ function F.addVisualProperties(object, output, className)
             if readOk and target and typeof(target) == "Instance" then
                 local reference = output[property]
                 if type(reference) == "table" and reference.__type == "Instance" then
-                    if not reference.Id and not snapshotFinalized then
+                    if not reference.Id then
                         reference.Id = F.assignInstanceId(target)
                     end
                     reference.VisualRuntimeId = F.getVisualRuntimeId(target)
@@ -2375,7 +2370,7 @@ function F.appendGuiRuntimeRecord(object, eventName, property)
     local record = {
         Time = os.clock() - runtimeStartedAt,
         Event = eventName,
-        Id = instanceIds[object],
+        Id = F.assignInstanceId(object),
         Name = F.safeName(object),
         ClassName = F.safeClassName(object),
         Path = F.safeFullName(object)
@@ -6579,17 +6574,17 @@ end
 function F.V38.addEvent(kind, object, details)
     if not runtimeTraceActive then return end
     local r = F.V38
-    if #r.Events >= CONFIG.V38MaxEvents then
-        r.EventOmitted = r.EventOmitted + 1
-        return
-    end
     local row = {
         Time = os.clock() - runtimeStartedAt, Kind = kind,
         Object = object and F.safeFullName(object) or nil,
         ClassName = object and F.safeClassName(object) or nil,
         Details = details
     }
-    r.Events[#r.Events + 1] = row
+    local category=kind:match("^Animation") and "animation" or kind:match("^Sound") and "sound" or kind:match("^Physics") and "physics" or kind:match("^Visual") and "visual" or kind:match("^Tool") and "tool" or kind:match("^Player") and "player" or kind:match("^Callback") and "callback" or "other"
+    r.EventTotal=(r.EventTotal or 0)+1
+    r.EventCategories=r.EventCategories or {}; local bucket=r.EventCategories[category] or {}; r.EventCategories[category]=bucket; bucket[#bucket+1]=row
+    if #bucket>1500 then table.remove(bucket,1) end
+    if F.Capture39 and F.Capture39.active then F.Capture39.emit("v38_"..category,row) end
     if kind == "SoundPlayed" or kind == "ParticleEnabled" or kind == "ParticleEmitted"
         or kind == "BeamEnabled" or kind == "TrailEnabled" or kind == "VisualCreated" then
         r.RecentEffects[#r.RecentEffects + 1] = row
@@ -6599,11 +6594,12 @@ function F.V38.addEvent(kind, object, details)
     if journalRecord then journalRecord("Runtime", { Kind = "V38:" .. kind, Data = row }) end
 end
 
-function F.V38.connect(signal, callback)
+function F.V38.connect(signal, callback, owner)
     if not signal then return false end
     local ok, connection = pcall(function() return signal:Connect(callback) end)
     if ok and connection then
-        F.V38.Connections[#F.V38.Connections + 1] = connection
+        local r=F.V38
+        if owner then r.OwnedConnections=r.OwnedConnections or {}; local owned=r.OwnedConnections[owner] or {}; r.OwnedConnections[owner]=owned; owned[#owned+1]=connection else r.Connections[#r.Connections+1]=connection end
         return true
     end
     return false
@@ -6611,12 +6607,12 @@ end
 
 function F.V38.signal(object, eventName, callback)
     local ok, signal = pcall(function() return object[eventName] end)
-    return ok and F.V38.connect(signal, callback) or false
+    return ok and F.V38.connect(signal, callback, object) or false
 end
 
 function F.V38.propertySignal(object, key, callback)
     local ok, signal = pcall(function() return object:GetPropertyChangedSignal(key) end)
-    return ok and F.V38.connect(signal, callback) or false
+    return ok and F.V38.connect(signal, callback, object) or false
 end
 
 function F.V38.relativeFrame(root, part)
@@ -6857,53 +6853,37 @@ function F.V38.makeRigDocument()
         TotalPlayers = #rigs, Note = "Best-effort client-replicated rig, not mesh binary data", Players = rigs }
 end
 
+F.V38.AssetFields = {
+    Animation = {AnimationId=true}, Sound = {SoundId=true}, AudioPlayer = {AssetId=true,Asset=true},
+    MeshPart = {MeshId=true,TextureID=true,TextureId=true}, SpecialMesh = {MeshId=true,TextureId=true},
+    Decal = {Texture=true,ColorMap=true}, Texture = {Texture=true,ColorMap=true},
+    ImageLabel = {Image=true}, ImageButton = {Image=true,HoverImage=true,PressedImage=true},
+    VideoFrame = {Video=true}, ParticleEmitter = {Texture=true}, Beam = {Texture=true}, Trail = {Texture=true},
+    Shirt = {ShirtTemplate=true}, Pants = {PantsTemplate=true}, ShirtGraphic = {Graphic=true},
+    SurfaceAppearance = {ColorMap=true,NormalMap=true,MetalnessMap=true,RoughnessMap=true,EmissiveMask=true},
+    MaterialVariant = {ColorMap=true,NormalMap=true,MetalnessMap=true,RoughnessMap=true},
+    Sky = {SkyboxBk=true,SkyboxDn=true,SkyboxFt=true,SkyboxLf=true,SkyboxRt=true,SkyboxUp=true,SunTextureId=true,MoonTextureId=true},
+    Tool = {TextureId=true}, ClickDetector = {CursorIcon=true}, ProximityPrompt = {Style=false},
+    HumanoidDescription = {Head=true,Torso=true,LeftArm=true,RightArm=true,LeftLeg=true,RightLeg=true,Face=true,Shirt=true,Pants=true,GraphicTShirt=true,ClimbAnimation=true,FallAnimation=true,IdleAnimation=true,JumpAnimation=true,MoodAnimation=true,RunAnimation=true,SwimAnimation=true,WalkAnimation=true,BackAccessory=true,FaceAccessory=true,FrontAccessory=true,HairAccessory=true,HatAccessory=true,NeckAccessory=true,ShouldersAccessory=true,WaistAccessory=true}
+}
 function F.V38.trackAssets(object, properties, source)
     if type(properties) ~= "table" then return end
     local r = F.V38
+    local className = source == "AvatarDescription" and "HumanoidDescription" or F.safeClassName(object)
+    local fields = r.AssetFields[className]
+    if not fields then return end
+    local oid = F.assignInstanceId(object)
     for property, value in pairs(properties) do
-        if (type(value) == "string" or type(value) == "number") and type(property) == "string" then
-            value = tostring(value)
-            local k = string.lower(property)
-            if k:find("id", 1, true) or k:find("texture", 1, true)
-                or k == "head" or k == "torso" or k == "leftarm" or k == "rightarm"
-                or k == "leftleg" or k == "rightleg" or k == "face"
-                or k == "shirt" or k == "pants" or k == "graphictshirt"
-                or k:find("animation", 1, true) or k:find("accessory", 1, true)
-                or k:find("map", 1, true) or k:find("image", 1, true)
-                or k:find("asset", 1, true) or k:find("graphic", 1, true)
-                or k:find("template", 1, true) or k == "video" then
-                local id = value:match("[?&]id=(%d+)") or value:match("rbxassetid://(%d+)")
-                    or value:match("^%s*(%d+)%s*$")
-                if id and id ~= "0" then
-                    local entry = r.AssetIndex[id]
-                    if not entry then
-                        if #r.AssetList >= CONFIG.V38MaxAssetIds then
-                            r.AssetOmitted = r.AssetOmitted + 1
-                        else
-                            entry = { Id = id, TotalReferences = 0, Properties = {}, References = {}, ReferenceOmitted = 0, _Seen = {} }
-                            r.AssetIndex[id] = entry
-                            r.AssetList[#r.AssetList + 1] = entry
-                        end
-                    end
-                    if entry then
-                        local path = F.safeFullName(object)
-                        local key = path .. "|" .. property
-                        if not entry._Seen[key] then
-                            entry.TotalReferences = entry.TotalReferences + 1
-                            entry.Properties[property] = (entry.Properties[property] or 0) + 1
-                            if #entry.References < CONFIG.V38MaxReferencesPerAsset then
-                                entry.References[#entry.References + 1] = {
-                                    Path = path, ClassName = F.safeClassName(object),
-                                    Property = property, Source = source
-                                }
-                            else
-                                entry.ReferenceOmitted = entry.ReferenceOmitted + 1
-                            end
-                            entry._Seen[key] = true
-                        end
-                    end
-                end
-            end
+        if fields[property] and (type(value)=="string" or type(value)=="number") then
+            local raw=tostring(value); local ids={}
+            local asset=raw:match("^rbxassetid://(%d+)$") or raw:match("[?&]id=(%d+)") or raw:match("^%s*(%d+)%s*$")
+            if asset then ids[1]=asset elseif className=="HumanoidDescription" and property:match("Accessory$") and raw:match("^[%d,%s]+$") then for n in raw:gmatch("%d+") do ids[#ids+1]=n end end
+            for _, assetId in ipairs(ids) do if tonumber(assetId)>0 then
+                local entry=r.AssetIndex[assetId]
+                if not entry then entry={Id=assetId,TotalReferences=0,Properties={},References={},ReferenceOmitted=0,_Seen={}}; r.AssetIndex[assetId]=entry; r.AssetList[#r.AssetList+1]=entry end
+                local k=tostring(oid).."|"..property
+                if not entry._Seen[k] then entry._Seen[k]=true; entry.TotalReferences+=1; entry.Properties[property]=(entry.Properties[property] or 0)+1; entry.References[#entry.References+1]={Id=oid,Path=F.safeFullName(object),ClassName=className,Property=property,Source=source} end
+            end end
         end
     end
 end
@@ -6913,16 +6893,16 @@ function F.V38.visualEvent(kind, object, details)
 end
 
 function F.V38.watchMarker(track, marker, log)
-    if type(marker) ~= "string" or #marker == 0 or #marker > 80 then return end
+    if type(marker) ~= "string" or #marker == 0 then return end
     local r = F.V38
     if not r.TrackMarkerNames then r.TrackMarkerNames = setmetatable({}, { __mode = "k" }) end
     local names = r.TrackMarkerNames[track]
     if not names then names = {} r.TrackMarkerNames[track] = names end
-    if names[marker] or r.ListenerMarkers >= CONFIG.V38MaxMarkerListeners then return end
+    if names[marker] then return end
     local ok, signal = pcall(function() return track:GetMarkerReachedSignal(marker) end)
     if ok and F.V38.connect(signal, function(value)
         log("AnimationMarkerReached", { Marker = marker, Value = F.sanitizeString(tostring(value)) })
-    end) then
+    end, track) then
         names[marker] = true
         r.ListenerMarkers = r.ListenerMarkers + 1
     end
@@ -6930,56 +6910,40 @@ end
 
 function F.V38.discoverAnimationMarkers(track, log)
     if not CONFIG.V38DiscoverAnimationMarkers then return end
-    local r = F.V38
-    local ok, assetId = pcall(function() return track.Animation.AnimationId end)
-    if not ok or type(assetId) ~= "string" or assetId == "" then return end
-    r.MarkerLookupCache = r.MarkerLookupCache or {}
-    local cached = r.MarkerLookupCache[assetId]
-    if type(cached) == "table" then
-        for _, name in ipairs(cached) do F.V38.watchMarker(track, name, log) end
-        return
-    end
-    if cached == false or (r.MarkerLookupsRequested or 0) >= CONFIG.V38MaxMarkerAssetLookups then return end
-    r.MarkerLookupsRequested = (r.MarkerLookupsRequested or 0) + 1
-    r.MarkerLookupCache[assetId] = false
+    local r=F.V38
+    local function capturing() return (runtimeTraceActive and r.Active) or (F.Capture39 and F.Capture39.active) end
+    local ok,assetId=pcall(function() return track.Animation.AnimationId end)
+    if not ok or type(assetId)~="string" or assetId=="" then return end
+    r.MarkerLookupCache=r.MarkerLookupCache or {}; r.MarkerWaiters=r.MarkerWaiters or {}; r.MarkerQueue=r.MarkerQueue or {}
+    local entry=r.MarkerLookupCache[assetId]
+    if entry and entry.Status=="Complete" then for _,n in ipairs(entry.Names) do F.V38.watchMarker(track,n,log) end; return end
+    local waiters=r.MarkerWaiters[assetId] or setmetatable({}, {__mode="k"}); r.MarkerWaiters[assetId]=waiters; waiters[track]=waiters[track] or log
+    if entry and (entry.Status=="Pending" or entry.Status=="Loading" or (entry.Attempts or 0)>=3) then return end
+    if not entry then entry={Attempts=0}; r.MarkerLookupCache[assetId]=entry end
+    entry.Status="Pending"; r.MarkerQueue[#r.MarkerQueue+1]=assetId
+    if r.MarkerWorker then return end
+    r.MarkerWorker=true
     task.spawn(function()
-        r.MarkerLookupsActive = r.MarkerLookupsActive or 0
-        local startedWait = os.clock()
-        while r.MarkerLookupsActive >= CONFIG.V38MaxMarkerLookupConcurrent
-            and runtimeTraceActive and os.clock() - startedWait < 6 do
-            task.wait(0.2)
-        end
-        if not runtimeTraceActive then return end
-        r.MarkerLookupsActive = r.MarkerLookupsActive + 1
-        local loaded, sequence = pcall(function()
-            return game:GetService("KeyframeSequenceProvider"):GetKeyframeSequenceAsync(assetId)
-        end)
-        local discovered, seen = {}, {}
-        if loaded and sequence then
-            local framesOk, frames = pcall(function() return sequence:GetKeyframes() end)
-            if framesOk then
-                for _, frame in ipairs(frames) do
-                    local markersOk, markers = pcall(function() return frame:GetMarkers() end)
-                    if markersOk then
-                        for _, marker in ipairs(markers) do
-                            local name = F.safeName(marker)
-                            if not seen[name] and #discovered < 40 then
-                                seen[name] = true
-                                discovered[#discovered + 1] = name
-                            end
-                        end
-                    end
-                end
+        while capturing() do
+            local active=r.MarkerLookupsActive or 0
+            while active<CONFIG.V38MaxMarkerLookupConcurrent and #r.MarkerQueue>0 do
+                local aid=table.remove(r.MarkerQueue,1); local item=r.MarkerLookupCache[aid]; item.Status="Loading"; item.Attempts+=1
+                r.MarkerLookupsRequested=(r.MarkerLookupsRequested or 0)+1; r.MarkerLookupsActive=(r.MarkerLookupsActive or 0)+1; active+=1
+                task.spawn(function()
+                    local names,seen={},{}; local success,err=pcall(function()
+                        local sequence=game:GetService("KeyframeSequenceProvider"):GetKeyframeSequenceAsync(aid)
+                        local readOk,readErr=pcall(function() for _,frame in ipairs(sequence:GetKeyframes()) do for _,marker in ipairs(frame:GetMarkers()) do local n=marker.Name; if not seen[n] then seen[n]=true; names[#names+1]=n end end end end)
+                        pcall(function() sequence:Destroy() end); if not readOk then error(readErr) end
+                    end)
+                    r.MarkerLookupsActive=math.max(0,(r.MarkerLookupsActive or 1)-1)
+                    if not capturing() then item.Status="NotCompletedBeforeCaptureEnd"; return end
+                    if success then item.Status="Complete"; item.Names=names; if capturing() then for t,callback in pairs(r.MarkerWaiters[aid] or {}) do if (r.Tracks and r.Tracks[t]) or (F.Capture39 and F.Capture39.tracks and F.Capture39.tracks[t]) then for _,n in ipairs(names) do F.V38.watchMarker(t,n,callback) end end end end; r.MarkerWaiters[aid]=nil
+                    else item.Status="Failed"; item.Error=tostring(err); if capturing() and item.Attempts<3 then item.Status="Pending"; task.delay(2^item.Attempts,function() if capturing() then r.MarkerQueue[#r.MarkerQueue+1]=aid end end) else F.V38.markMissing("AnimationMarkerAssetUnavailable",aid); r.MarkerWaiters[aid]=nil end end
+                end)
             end
-            pcall(function() sequence:Destroy() end)
-        else
-            F.V38.markMissing("AnimationMarkerAssetUnavailable", assetId)
+            task.wait(0.1)
         end
-        r.MarkerLookupsActive = math.max(0, r.MarkerLookupsActive - 1)
-        r.MarkerLookupCache[assetId] = discovered
-        if runtimeTraceActive then
-            for _, name in ipairs(discovered) do F.V38.watchMarker(track, name, log) end
-        end
+        r.MarkerWorker=false
     end)
 end
 
@@ -7002,7 +6966,7 @@ function F.V38.watchAnimationTrack(track, animator, alreadyPlaying)
     end
     log(alreadyPlaying and "AnimationObservedPlaying" or "AnimationStarted", nil)
     F.V38.signal(track, "Stopped", function() log("AnimationStopped", nil) end)
-    F.V38.signal(track, "Ended", function() log("AnimationEnded", nil) end)
+    F.V38.signal(track, "Ended", function() log("AnimationEnded", nil); F.V38.releaseObserver(track) end)
     F.V38.signal(track, "DidLoop", function() log("AnimationLooped", nil) end)
     F.V38.signal(track, "KeyframeReached", function(name)
         log("AnimationKeyframeReached", { Keyframe = F.sanitizeString(tostring(name)) })
@@ -7021,7 +6985,9 @@ function F.V38.watchAnimator(animator)
 end
 
 function F.V38.watchVisual(object, className)
-    if className == "Animator" then
+    if className == "Animation" then
+        F.V38.propertySignal(object,"AnimationId",function() F.V38.visualEvent("AnimationIdChanged",object,F.avatarProps(object,{"AnimationId"})) end)
+    elseif className == "Animator" then
         F.V38.watchAnimator(object)
     elseif className == "Sound" then
         for _, event in ipairs({ "Played", "Paused", "Resumed", "Stopped", "Ended", "DidLoop" }) do
@@ -7199,8 +7165,8 @@ function F.V38.observeInstance(object, className)
     local r = F.V38
     if not runtimeTraceActive or r.Observed[object] then return end
     className = className or F.safeClassName(object)
-    local isVisual = SELECTION.Visuals and (F.safeIsA(object, "BasePart")
-        or className == "Animator" or className == "Sound" or className == "ParticleEmitter"
+    local isVisual = (SELECTION.Visuals or className == "Animator" or className == "Animation") and (F.safeIsA(object, "BasePart")
+        or className == "Animator" or className == "Animation" or className == "Sound" or className == "ParticleEmitter"
         or className == "Beam" or className == "Trail" or className == "AudioPlayer"
         or className == "MeshPart" or className == "Part" or className == "SpecialMesh"
         or className == "Decal" or className == "Texture" or className == "MaterialVariant"
@@ -7211,10 +7177,13 @@ function F.V38.observeInstance(object, className)
     local isBindable = (className == "BindableEvent"
         or className == "BindableFunction" or className == "RemoteFunction")
     if not isVisual and not isPhysics and not isTool and not isBindable then return end
-    if r.ObservedCount >= CONFIG.V38MaxObserved then
+    local critical = className == "Animator" or className == "Animation" or className == "Sound" or isTool
+    r.CriticalObserved=r.CriticalObserved or 0
+    if not critical and r.ObservedCount-r.CriticalObserved >= CONFIG.V38MaxObserved then
         r.Coverage.ObserversOmitted = r.Coverage.ObserversOmitted + 1
         return
     end
+    local lowPriority=false
     local commonPart = F.safeIsA(object, "BasePart") and not isTool
     if commonPart then
         r.LowPriorityObserved = r.LowPriorityObserved or 0
@@ -7228,14 +7197,27 @@ function F.V38.observeInstance(object, className)
                 return
             end
             r.LowPriorityObserved = r.LowPriorityObserved + 1
+            lowPriority=true
         end
     end
-    r.Observed[object] = true
+    r.Observed[object] = {LowPriority=lowPriority,Critical=critical}
+    if critical then r.CriticalObserved+=1 end
     r.ObservedCount = r.ObservedCount + 1
+    r.ObservedTotal=(r.ObservedTotal or 0)+1; r.PeakObserved=math.max(r.PeakObserved or 0,r.ObservedCount)
     if isVisual then F.V38.watchVisual(object, className) end
     if isPhysics then F.V38.watchConstraint(object, className) end
     if isTool then F.V38.watchTool(object) end
     if isBindable then F.V38.watchBindable(object, className) end
+end
+
+function F.V38.releaseObserver(object)
+    local r=F.V38; local entry=r.Observed[object]
+    if entry then r.Observed[object]=nil; r.ObservedCount=math.max(0,r.ObservedCount-1); if entry.LowPriority then r.LowPriorityObserved=math.max(0,(r.LowPriorityObserved or 0)-1) end; if entry.Critical then r.CriticalObserved=math.max(0,(r.CriticalObserved or 0)-1) end end
+    if r.OwnedConnections and r.OwnedConnections[object] then for _,c in ipairs(r.OwnedConnections[object]) do pcall(function() c:Disconnect() end) end; r.OwnedConnections[object]=nil end
+    if r.TrackMarkerNames and r.TrackMarkerNames[object] then for _ in pairs(r.TrackMarkerNames[object]) do r.ListenerMarkers=math.max(0,r.ListenerMarkers-1) end; r.TrackMarkerNames[object]=nil end
+    if r.Tracks then r.Tracks[object]=nil end; if r.Tools then r.Tools[object]=nil end
+    if r.CallbackCandidates then r.CallbackCandidates[object]=nil end
+    local wrapped=r.CallbacksWrapped[object]; if wrapped then pcall(function() if object[wrapped.Property]==wrapped.Wrapper then object[wrapped.Property]=wrapped.Original end end); r.CallbacksWrapped[object]=nil end
 end
 
 function F.V38.markMissing(category, detail)
@@ -7509,22 +7491,21 @@ function F.V38.characterSnapshot(player, character, cause)
             { "RigType", "MaxHealth", "HipHeight", "WalkSpeed", "JumpPower" }) or nil
     }
     for _, child in ipairs(character:GetChildren()) do
-        if #snapshot.CharacterParts >= 100 then break end
         snapshot.CharacterParts[#snapshot.CharacterParts + 1] = {
-            Name = F.safeName(child), ClassName = F.safeClassName(child),
+            Id=F.assignInstanceId(child), Name = F.safeName(child), ClassName = F.safeClassName(child),
             Attributes = F.optionalMap(F.getAttributes(child)),
             Size = F.safeIsA(child, "BasePart") and F.avatarRead(child, "Size") or nil
         }
     end
     if backpack then
         for _, tool in ipairs(backpack:GetChildren()) do
-            if tool:IsA("Tool") and #snapshot.Inventory < 60 then
-                snapshot.Inventory[#snapshot.Inventory + 1] = F.safeName(tool)
+            if tool:IsA("Tool") then
+                snapshot.Inventory[#snapshot.Inventory + 1] = {Id=F.assignInstanceId(tool),Name=F.safeName(tool),ClassName=F.safeClassName(tool),Properties=F.avatarProps(tool,{"TextureId","Enabled","Grip"})}
             end
         end
     end
-    table.sort(snapshot.Inventory)
-    table.sort(snapshot.CharacterParts, function(a, b) return a.Name < b.Name end)
+    table.sort(snapshot.Inventory,function(a,b) return a.Id<b.Id end)
+    table.sort(snapshot.CharacterParts, function(a, b) return a.Id < b.Id end)
     return snapshot
 end
 
@@ -7537,10 +7518,10 @@ function F.V38.diffCharacterSnapshots(previous, current)
     }
     local oldParts, newParts = {}, {}
     for _, item in ipairs(previous.CharacterParts or {}) do
-        oldParts[item.Name .. "|" .. item.ClassName] = item
+        oldParts[tostring(item.Id)] = item
     end
     for _, item in ipairs(current.CharacterParts or {}) do
-        local key = item.Name .. "|" .. item.ClassName
+        local key = tostring(item.Id)
         newParts[key] = true
         if not oldParts[key] then
             if #result.AddedParts < 40 then result.AddedParts[#result.AddedParts + 1] = key end
@@ -7555,18 +7536,14 @@ function F.V38.diffCharacterSnapshots(previous, current)
         end
     end
     local oldTools, newTools = {}, {}
-    for _, name in ipairs(previous.Inventory or {}) do oldTools[name] = true end
-    for _, name in ipairs(current.Inventory or {}) do
-        newTools[name] = true
-        if not oldTools[name] and #result.AddedTools < 50 then
-            result.AddedTools[#result.AddedTools + 1] = name
-        end
+    result.ChangedTools={}
+    for _, item in ipairs(previous.Inventory or {}) do oldTools[item.Id] = item end
+    for _, item in ipairs(current.Inventory or {}) do
+        newTools[item.Id] = item
+        if not oldTools[item.Id] then result.AddedTools[#result.AddedTools+1]=item
+        elseif F.V38.digest(oldTools[item.Id])~=F.V38.digest(item) then result.ChangedTools[#result.ChangedTools+1]={Before=oldTools[item.Id],After=item} end
     end
-    for name in pairs(oldTools) do
-        if not newTools[name] and #result.RemovedTools < 50 then
-            result.RemovedTools[#result.RemovedTools + 1] = name
-        end
-    end
+    for oid,item in pairs(oldTools) do if not newTools[oid] then result.RemovedTools[#result.RemovedTools+1]=item end end
     local attrNames = {}
     for key in pairs(previous.Attributes or {}) do attrNames[key] = true end
     for key in pairs(current.Attributes or {}) do attrNames[key] = true end
@@ -7612,7 +7589,7 @@ function F.V38.watchCharacter(player, character)
     watchHumanoid(character:FindFirstChildOfClass("Humanoid"))
     F.V38.connect(character.ChildAdded, function(child)
         if child:IsA("Humanoid") then watchHumanoid(child) end
-    end)
+    end,character)
 end
 
 function F.V38.watchPlayer(player)
@@ -7696,6 +7673,7 @@ function F.V38.startRuntime()
             end
         end
     end)
+    F.V38.connect(game.DescendantRemoving, function(object) F.V38.releaseObserver(object) end)
     F.V38.connect(game.DescendantAdded, function(object)
         if not runtimeTraceActive then return end
         local className = F.safeClassName(object)
@@ -7740,6 +7718,7 @@ function F.V38.stopRuntime()
         pcall(function() connection:Disconnect() end)
     end
     table.clear(r.Connections)
+    for object in pairs(r.OwnedConnections or {}) do F.V38.releaseObserver(object) end
 end
 
 function F.V38.buildEffectGroups()
@@ -7821,7 +7800,7 @@ function F.V38.makeCoverage()
             Remotes = F.totalRemoteCount(), Scripts = F.totalScriptCount(),
             VisualSnapshot = visualSnapshotSaved, VisualRuntime = #visualDynamicRecords,
             AvatarRecords = #F.avatarInspection.Records, RuntimeEvents = #runtimeEventRecords,
-            V38Events = #r.Events, Observers = r.ObservedCount, Assets = #r.AssetList,
+            V38Events = r.EventTotal or 0, Observers = r.ObservedTotal or 0, PeakObservers=r.PeakObserved or 0, ActiveObservers=r.ObservedCount, Assets = #r.AssetList,
             LocalDecompilerSucceeded = clientDecompileStats.Succeeded,
             LocalDecompilerFailed = clientDecompileStats.Failed,
             ModuleDecompilerSucceeded = moduleDecompileStats.Succeeded,
@@ -7844,6 +7823,8 @@ end
 
 function F.V38.export(writtenFiles)
     local r = F.V38
+    r.Events={}; for _,bucket in pairs(r.EventCategories or {}) do for _,row in ipairs(bucket) do r.Events[#r.Events+1]=row end end; table.sort(r.Events,function(a,b) return a.Time<b.Time end)
+    F.Capture39.export(writtenFiles)
     r.CallbackCoverage.NamecallHook = runtimeOutgoingHookInstalled == true
     local function write(name, document)
         F.writeJSONDocument(OUTPUT_FOLDER .. "/" .. name, document, name, writtenFiles, false)
@@ -7875,8 +7856,8 @@ function F.V38.export(writtenFiles)
         end
         table.sort(bursts, function(a, b) return a.Path < b.Path end)
         write("runtime_v38_events.json", {
-            DumpId = currentDumpId, Total = #r.Events,
-            OmittedByCap = r.EventOmitted, Events = r.Events,
+            DumpId = currentDumpId, Total = r.EventTotal or 0,
+            OmittedByCap = r.EventOmitted, Events = r.Events, RecentView=true, CategoryArchives=F.Capture39.v38Archives(),
             MarkerCoverage = "KeyframeReached and best-effort discovery of markers from animation assets",
             MarkerLookupsRequested = r.MarkerLookupsRequested or 0,
             MarkerListenerCount = r.ListenerMarkers
@@ -8882,7 +8863,7 @@ function F.writeJSONDocument(path, data, label, writtenFiles, required)
         success and "OK" or "FAILED"))
     if writtenFiles then
         table.insert(writtenFiles, {
-            File = F.fileNameFromPath(path),
+            File = path:sub(1,#OUTPUT_FOLDER+1)==OUTPUT_FOLDER.."/" and path:sub(#OUTPUT_FOLDER+2) or F.fileNameFromPath(path),
             Bytes = bytes,
             Encoded = encodeSuccess,
             Written = writeSuccess,
@@ -9239,6 +9220,7 @@ function F.finishRuntimeTraceAfterSnapshot()
     end
 
     F.stopRuntimeTrace()
+    F.Capture39.stop()
 
     if runtimeHookState.Frozen then
         print(
@@ -9341,6 +9323,308 @@ end
 local activeRegistry
 local activeRegistryToken
 
+-- Read-only, client-visible capture. No forced streaming, preloading or asset permission bypass.
+F.Capture39 = {}
+function F.installCapture39()
+    local C = F.Capture39
+    local function now() return os.clock() - runtimeStartedAt end
+    local function read(o,k) local ok,v=pcall(function() return o[k] end); if ok then return v end end
+    local function ref(o) if typeof(o)=="Instance" then return F.makeInstanceReference(o,true) end end
+    local function props(o, keys)
+        local out={}
+        for _,k in ipairs(keys) do local v=read(o,k); if v~=nil then local ok,x=pcall(serializeValue,v); if ok then out[k]=x end end end
+        return out
+    end
+    local function id(o) return F.assignInstanceId(o) end
+    local function key(v) return F.V38.digest(v) end
+    local function norm(v) if v==nil then return nil end; local s=tostring(v); local n=s:match('^rbxassetid://(%d+)$') or s:match('[?&]id=(%d+)') or s:match('^%s*(%d+)%s*$'); if n and tonumber(n)>0 then return n end end
+    local function count(t) local n=0; for _ in pairs(t) do n+=1 end; return n end
+    local function emit(category,row)
+        local b=C.buffers[category]; if not b then b={Rows={},Parts={},Total=0,Failed=0}; C.buffers[category]=b end
+        row.Time=row.Time or now(); b.Total+=1; b.Rows[#b.Rows+1]=row
+        if #b.Rows>=256 and not b.Writing then C.flush(category) end
+    end
+    function C.flush(category)
+        local b=C.buffers[category]; if not b or #b.Rows==0 or b.Writing then return end
+        b.Writing=true; local batch=b.Rows; b.Rows={}
+        local name='capture_segments/'..category..'_'..string.format('%06d',#b.Parts+1)..'.json'
+        local called,ok=pcall(F.writeJSONDocument,OUTPUT_FOLDER..'/'..name,{DumpId=currentDumpId,Records=batch},name,nil,false)
+        if called and ok then b.Parts[#b.Parts+1]={File=name,Count=#batch} else
+            b.Failed+=1; for _,row in ipairs(b.Rows) do batch[#batch+1]=row end; b.Rows=batch
+        end
+        b.Writing=false
+    end
+    C.emit=emit
+    local function document(category)
+        local b=C.buffers[category] or {Rows={},Parts={},Total=0,Failed=0}
+        return {DumpId=currentDumpId,Total=b.Total,Segments=b.Parts,Records=b.Rows,FailedSegmentWrites=b.Failed}
+    end
+    C.document=document
+    local function connect(o,event,fn,list)
+        local s=read(o,event); if typeof(s)~='RBXScriptSignal' then return end
+        local ok,c=pcall(function() return s:Connect(function(...) if C.active then local good,err=pcall(fn,...); if not good then C.errors[event]=(C.errors[event] or 0)+1 end end end) end)
+        if ok then list[#list+1]=c end
+    end
+    local function changed(o,k,fn,list)
+        local ok,s=pcall(function() return o:GetPropertyChangedSignal(k) end)
+        if ok then local yes,c=pcall(function() return s:Connect(function() if C.active then local good=pcall(fn); if not good then C.errors[k]=(C.errors[k] or 0)+1 end end end) end); if yes then list[#list+1]=c end end
+    end
+    local function disconnect(list) for _,c in ipairs(list or {}) do pcall(function() c:Disconnect() end) end end
+    local function context(o)
+        local p=o; local rig,tool,animator,humanoid,player
+        while p and p~=game do
+            if not animator and p:IsA('Animator') then animator=p end
+            if not tool and p:IsA('Tool') then tool=p end
+            if p:IsA('Model') and not rig then local h=p:FindFirstChildOfClass('Humanoid'); local a=p:FindFirstChildOfClass('AnimationController'); if h or a then rig=p; humanoid=h; player=Players:GetPlayerFromCharacter(p) end end
+            if p:IsA('Player') then player=player or p end
+            p=p.Parent
+        end
+        local animators={}
+        if rig then for _,child in ipairs(rig:GetChildren()) do if child:IsA('Humanoid') or child:IsA('AnimationController') then for _,a in ipairs(child:GetChildren()) do if a:IsA('Animator') then animators[#animators+1]=ref(a); animator=animator or a end end end end end
+        return {Rig=ref(rig),Animator=ref(animator),Animators=animators,Tool=ref(tool),Player=ref(player),Humanoid=ref(humanoid),FirstPerson=workspace.CurrentCamera and o:IsDescendantOf(workspace.CurrentCamera) or false},humanoid,rig
+    end
+    local function catalog(map,asset,o,source,extra,ctx)
+        local n=norm(asset); if not n then return end
+        local e=map[n]; if not e then e={Id=n,FirstSeen=now(),LastSeen=now(),Sources={},Contexts={},Reproductions=0,AlreadyPlaying=0,ObservedDuration=0}; map[n]=e end
+        e.LastSeen=now(); local r=ref(o); local sk=tostring(r and r.Id or 0)..'|'..source
+        if not e.Sources[sk] then e.Sources[sk]={Instance=r,Source=source,Context=ctx or context(o),Properties=extra,FirstSeen=now()} end; e.Sources[sk].LastSeen=now(); if extra then e.Sources[sk].Properties=extra end
+        local c=ctx or context(o); local ck=tostring(c.Rig and c.Rig.Id or 0)..'|'..tostring(c.Player and c.Player.Id or 0)..'|'..tostring(c.Animator and c.Animator.Id or 0)..'|'..tostring(c.Tool and c.Tool.Id or 0)
+        e.Contexts[ck]=c; return e
+    end
+    local trackKeys={'IsPlaying','TimePosition','Length','Speed','WeightCurrent','WeightTarget','Priority','Looped','Name'}
+    local function trackState(t,h) local p=props(t,trackKeys); local priority=read(t,'Priority'); p.Priority=priority and tostring(priority) or nil; if h then local ok,s=pcall(function() return h:GetState() end); if ok then p.HumanoidState=tostring(s) end end; return p end
+    local function finishTrack(t,reason)
+        local a=C.tracks[t]; if not a then return end
+        local s=trackState(t,a.humanoid); local last=a.last or s; local duration=now()-a.start; local length=tonumber(last.Length) or 0; local position=a.lastPlayingPosition or tonumber(last.TimePosition) or 0
+        if a.entry then a.entry.ObservedDuration+=duration end
+        emit('playback',{Event='Finalized',PlaybackId=a.playback,Track=ref(t),Animator=ref(a.animator),AssetId=a.asset,Reason=reason,ObservedDuration=duration,StoppedAt=a.stopped,EffectiveEndAt=now(),ExpectedClipLength=length,ExpectedAtInitialSpeed=a.expected,LastPlayingPosition=position,EarlyEndCandidate=not last.Looped and length>0 and ((a.initialSpeed or 0)>=0 and position<length-0.1 or (a.initialSpeed or 0)<0 and position>0.1) and reason~='CaptureEnded' and not a.already,State=s,Loops=a.loops,ObservedFromStart=not a.already})
+        disconnect(a.connections); C.tracks[t]=nil; if not runtimeTraceActive then F.V38.releaseObserver(t) end
+    end
+    local function beginTrack(t,animator,already)
+        if C.tracks[t] then if already then return end; finishTrack(t,'Replay') end
+        local animation=read(t,'Animation'); local asset=animation and read(animation,'AnimationId'); local ctx,h,rig=context(animator); ctx.Animator=ref(animator)
+        local e=catalog(C.animations,asset,animation or t,'Playback',nil,ctx)
+        if e then if already then e.AlreadyPlaying+=1 else e.Reproductions+=1 end end
+        C.playbackCounter+=1; local s=trackState(t,h); local speed=math.abs(tonumber(s.Speed) or 0); local a={playback=C.playbackCounter,animator=animator,humanoid=h,rig=rig,entry=e,asset=norm(asset),start=now(),last=s,lastPlayingPosition=s.TimePosition,next=0,fastUntil=now()+0.6,loops=0,connections={},already=already,initialSpeed=tonumber(s.Speed) or 0,expected=speed>0 and (tonumber(s.Length) or 0)>0 and (tonumber(s.Length) or 0)/speed or nil}; C.tracks[t]=a
+        local overlaps={}; for ot,other in pairs(C.tracks) do if ot~=t and other.animator==animator and other.last.Priority==s.Priority then overlaps[#overlaps+1]=other.playback end end
+        emit('playback',{Event=already and 'AlreadyPlaying' or 'Started',PlaybackId=a.playback,Track=ref(t),Animator=ref(animator),AssetId=a.asset,Context=ctx,State=s,SamePriority=overlaps})
+        connect(t,'DidLoop',function() a.loops+=1; emit('playback',{Event='Loop',PlaybackId=a.playback,State=trackState(t,h)}) end,a.connections)
+        connect(t,'Stopped',function() emit('playback',{Event='Stopped',PlaybackId=a.playback,State=trackState(t,h)}); a.fastUntil=now()+0.7; a.stopped=now() end,a.connections)
+        connect(t,'Ended',function() finishTrack(t,'Ended') end,a.connections)
+        -- Also works in snapshot-only modes, without requiring the legacy runtime observer.
+        F.V38.discoverAnimationMarkers(t,function(event,details) emit('playback',{Event=event,PlaybackId=a.playback,Details=details,State=trackState(t,h)}) end)
+    end
+    local descriptionKeys={'ClimbAnimation','FallAnimation','IdleAnimation','JumpAnimation','MoodAnimation','RunAnimation','SwimAnimation','WalkAnimation'}
+    local function description(h)
+        local ok,d=pcall(function() return h:GetAppliedDescription() end); if not ok or not d then return end
+        for _,k in ipairs(descriptionKeys) do catalog(C.animations,read(d,k),h,'HumanoidDescription.'..k) end
+        pcall(function() d:Destroy() end)
+    end
+    local guiKeys={'Position','Size','Rotation','CanvasPosition','CanvasSize','Visible','Enabled','BackgroundTransparency','TextTransparency','TextStrokeTransparency','ImageTransparency','GroupTransparency','Transparency','BackgroundColor3','TextColor3','TextStrokeColor3','ImageColor3','Color','Offset','Scale','Padding','FillDirection','HorizontalAlignment','VerticalAlignment','SortOrder','LayoutOrder','AnchorPoint','ZIndex','AbsoluteSize','AbsolutePosition','CellSize','CellPadding','AutomaticSize','AutomaticCanvasSize','Text','Image','Value'}
+    local audioKeys={'AssetId','Asset','SoundId','Volume','PlaybackSpeed','Speed','TimeLength','TimePosition','IsPlaying','Playing','Looping','Looped','LoopRegion','PlaybackRegion','AutoLoad','IsReady','SourceInstance','TargetInstance','SourceName','TargetName','Connected','AudioInteractionGroup','AcousticSimulationEnabled','Bypass','Gain','GainMakeup','SideChain','Level','Octave','Delay','Duty','Enabled','Priority','Muted','WetDryMix','DistanceAttenuation','AngleAttenuation','Frequency','FilterType','Q','LowGain','MidGain','HighGain','WetLevel','DryLevel','DecayTime','Density','Diffusion','Attack','Release','Threshold','Ratio','MakeupGain','DelayTime','Feedback','Mix','Rate','Depth','Pitch','RollOffMinDistance','RollOffMaxDistance','RollOffMode','SoundGroup','DistanceAttenuation','AngleAttenuation'}
+    local refs={'Value','Part0','Part1','Attachment0','Attachment1','Adornee','PrimaryPart','CameraSubject','CurrentCamera','SoundGroup','SourceInstance','TargetInstance','RootPart','AssemblyRootPart','Target','Reference','Object','NextSelectionUp','NextSelectionDown','NextSelectionLeft','NextSelectionRight','SelectionImageObject','SelectionGroup','PlayerToHideFrom','Character','RespawnLocation','Team','LocalizationTable','RootLocalizationTable','LinkedSource','ChainRoot','EndEffector','Pole','Origin','Destination','InputContext','InputAction','Constraint','TargetInstance','Source','TargetAttachment','SourceAttachment','LineAttachment0','LineAttachment1','WeldConstraint','RelativeTo','Attachment','BasePart','Parent'}
+    local function graph(o)
+        local oid=id(o); local links={}
+        for _,p in ipairs(refs) do local v=read(o,p); if typeof(v)=='Instance' then links[p]=id(v) end end
+        local st=C.live[o]; if st and st.propertyNames then for p in pairs(st.propertyNames) do local v=read(o,p); if typeof(v)=='Instance' then links[p]=id(v) end end end
+        local k=key(links); if C.graphKeys[oid]~=k then C.graphKeys[oid]=k; C.graph[oid]=links; emit('references',{Id=oid,Outgoing=links}) end
+    end
+    local function snapshot(o)
+        local cl=F.safeClassName(o); local p=read(o,'Parent'); local oid=id(o); local pr=ref(p); F.updateInstanceMeta(o,oid,pr and pr.Id,F.safeName(o),cl,F.safeFullName(o))
+        return {Id=oid,ParentId=pr and pr.Id,Name=F.safeName(o),ClassName=cl,Path=F.safeFullName(o),Properties=F.getUsefulProperties(o,cl),Attributes=F.getAttributes(o),Tags=F.getTags(o)}
+    end
+    local function audio(o,phase)
+        local p=props(o,audioKeys); local oid=id(o); local old=C.audio[tostring(oid)]; local k=key(p)
+        if not old or old.Key~=k then C.audio[tostring(oid)]={Instance=ref(o),Properties=p,Key=k,Time=now()}; emit('audio',{Id=oid,Phase=phase,Properties=p}) end
+        local raw=read(o,'SoundId') or read(o,'AssetId') or read(o,'Asset'); if raw then
+            local e=catalog(C.sounds,raw,o,'Sound',p); local st=C.live[o]; local playing=read(o,'IsPlaying'); if playing==nil then playing=read(o,'Playing') end
+            if st then local n=norm(raw); if st.soundAsset~=n then if st.soundPlaying and st.soundStart and C.sounds[st.soundAsset] then C.sounds[st.soundAsset].ObservedDuration+=now()-st.soundStart end; st.soundPlaying=false; st.soundStart=nil; st.soundAsset=n end
+                if e and playing and not st.soundPlaying then if phase=='Initial' then e.AlreadyPlaying+=1 else e.Reproductions+=1 end; st.soundStart=now() end
+                if e and not playing and st.soundPlaying and st.soundStart then e.ObservedDuration+=now()-st.soundStart; st.soundStart=nil end
+                st.soundPlaying=playing==true
+            end
+        end
+    end
+    local function gui(o,st,phase)
+        local p=props(o,guiKeys); local diff={}; for k,v in pairs(p) do if not st.gui or key(st.gui[k])~=key(v) then diff[k]=v end end
+        if st.gui then for k in pairs(st.gui) do if p[k]==nil then diff[k]={IsNil=true} end end end
+        if next(diff) or phase=='Final' or phase=='Removing' or phase=='CaptureEnded' then emit('gui',{Id=id(o),Phase=phase,Transition=st.transition,Changes=diff,FinalState=(phase=='Final' or phase=='Removing' or phase=='CaptureEnded') and p or nil}) end; st.gui=p
+    end
+    local function state(o,kind,value)
+        emit('states',{Instance=ref(o),Kind=kind,Value=value})
+        local bucket=C.stateWindow; bucket[#bucket+1]={Time=now(),Id=id(o),Kind=kind,Name=F.safeName(o),Value=value}
+    end
+    local function observe(o,initial)
+        if not C.active or C.live[o] or o==selectionGui or (selectionGui and o:IsDescendantOf(selectionGui)) then return end
+        if runtimeCoreGui and o:IsDescendantOf(runtimeCoreGui) then return end
+        if CONFIG.SkipEngineInternals then local p=o; while p and p.Parent and p.Parent~=game do p=p.Parent end; if p and (p.Name=='CorePackages' or p.Name=='CoreGui') then return end end
+        local st={connections={},first=now(),initial=initial}; C.live[o]=st; C.removedIds[tostring(id(o))]=nil; local cl=F.safeClassName(o); local ok,row=pcall(snapshot,o)
+        if not ok then C.errors.Snapshot=(C.errors.Snapshot or 0)+1; row={Id=id(o),ParentId=read(o,'Parent') and id(o.Parent),Name=F.safeName(o),ClassName=cl,Path=F.safeFullName(o),SnapshotError=tostring(row)} end
+        st.row={Id=row.Id,ParentId=row.ParentId,Name=row.Name,ClassName=row.ClassName,Path=row.Path,PropertiesUnavailableOnRemoval=true}; st.propertyNames={}; for p in pairs(row.Properties or {}) do st.propertyNames[p]=true end; F.V38.trackAssets(o,row.Properties,'Capture39')
+        emit('transient',{Event=initial and 'Initial' or 'Appeared',Snapshot=row}); if o:IsDescendantOf(workspace) then st.world=true; emit('streamed',{Event=initial and 'Initial' or 'Appeared',Snapshot=row}) end
+        graph(o)
+        changed(o,'Parent',function()
+            if not C.live[o] then return end
+            local inWorld=o:IsDescendantOf(workspace); local current=snapshot(o)
+            emit('transient',{Event='Reparented',Snapshot=current}); if st.world or inWorld then emit('streamed',{Event=inWorld and 'ReparentedInWorld' or 'LeftWorld',Snapshot=current}) end; st.world=inWorld; graph(o)
+        end,st.connections)
+        local assetFields=F.V38.AssetFields[cl]
+        if assetFields then for property,enabled in pairs(assetFields) do if enabled then
+            local function updateAsset()
+                local raw=read(o,property); if raw==nil then return end
+                F.V38.trackAssets(o,props(o,{property}),'PropertyObserved')
+                local text=tostring(raw)
+                if text~='' and not norm(raw) and not (cl=='HumanoidDescription' and property:match('Accessory$')) then
+                    local malformed=text:match('^rbxassetid://')~=nil or text:match('^%s*0%s*$')~=nil
+                    local code=malformed and 'MalformedOrZeroId' or 'NonNumericOrUnclassifiedContent'
+                    C.otherAssets[tostring(id(o))..'|'..property]={Instance=ref(o),Property=property,Raw=text,Status=code}
+                end
+            end
+            updateAsset(); changed(o,property,updateAsset,st.connections)
+        end end end
+        if cl=='Animation' then local function update() local e=catalog(C.animations,read(o,'AnimationId'),o,'AnimationInstance'); if e then emit('animations',{Instance=ref(o),AssetId=e.Id}) end end; update(); changed(o,'AnimationId',update,st.connections) end
+        if cl=='Animator' then C.animators[o]=true; connect(o,'AnimationPlayed',function(t) beginTrack(t,o,false) end,st.connections); local ok,ts=pcall(function() return o:GetPlayingAnimationTracks() end); if ok then for _,t in ipairs(ts) do beginTrack(t,o,true) end end end
+        if cl=='HumanoidDescription' then for _,k in ipairs(descriptionKeys) do local function update() catalog(C.animations,read(o,k),o,'HumanoidDescription.'..k) end; update(); changed(o,k,update,st.connections) end end
+        if cl=='Humanoid' then description(o); connect(o,'ApplyDescriptionFinished',function() description(o) end,st.connections); connect(o,'StateChanged',function(a,b) state(o,'HumanoidState',{Before=tostring(a),After=tostring(b)}) end,st.connections) end
+        if cl=='Sound' or cl=='Wire' or cl=='SoundGroup' or cl:match('^Audio') or o:IsA('SoundEffect') then C.audioObjects[o]=true; audio(o,initial and 'Initial' or 'Appeared'); if cl=='Sound' then for _,ev in ipairs({'Played','Paused','Resumed','Stopped','Ended','DidLoop'}) do connect(o,ev,function() audio(o,ev); emit('audio',{Id=id(o),Event=ev,Properties=props(o,audioKeys)}) end,st.connections) end end; for _,p in ipairs({'SoundId','AssetId','Asset','Playing','IsPlaying','SourceInstance','TargetInstance','SourceName','TargetName'}) do changed(o,p,function() audio(o,'Changed') end,st.connections) end end
+        if F.GUI_CLASSES[cl] or o:IsA('UIComponent') then C.guis[o]=true; st.transition=0; gui(o,st,'Initial'); for _,p in ipairs(guiKeys) do changed(o,p,function() if not st.dirty then st.transition+=1; st.transitionStart=now(); st.nextGui=0 end; st.dirty=true; st.lastGuiChange=now() end,st.connections) end end
+        for p in pairs(st.propertyNames) do local v=read(o,p); if typeof(v)=='Instance' then changed(o,p,function() graph(o) end,st.connections) end end
+        if o:IsA('BasePart') then C.parts[o]=true end
+        if o:IsA('Motor6D') or o:IsA('Bone') then C.joints[o]=true end
+        if cl=='InputContext' or cl=='InputAction' or cl=='InputBinding' then C.inputObjects[o]=true end
+        if o:IsA('ValueBase') then changed(o,'Value',function() state(o,'ValueChanged',props(o,{'Value'})) end,st.connections) end
+        if cl=='Tool' or cl=='ScreenGui' or cl=='Model' then state(o,initial and 'Initial' or 'Appeared',nil) end
+        if cl=='ScreenGui' then changed(o,'Enabled',function() state(o,'MenuVisibility',props(o,{'Enabled'})) end,st.connections) end
+        if cl=='Player' then connect(o,'CharacterAdded',function(ch) state(o,'CharacterAdded',ref(ch)) end,st.connections); connect(o,'CharacterRemoving',function(ch) state(o,'CharacterRemoving',ref(ch)) end,st.connections) end
+        if cl=='Tool' then connect(o,'Equipped',function() state(o,'Equipped',nil) end,st.connections); connect(o,'Unequipped',function() state(o,'Unequipped',nil) end,st.connections) end
+        connect(o,'AttributeChanged',function(n) state(o,'AttributeChanged',{Name=n,Value=F.getAttributes(o)[n]}) end,st.connections)
+    end
+    local function remove(o)
+        local st=C.live[o]; if not st then return end
+        local ok,row=pcall(snapshot,o); row=ok and row or st.row
+        emit('transient',{Event='Removing',Snapshot=row,FirstSeen=st.first,ObservedLifetime=now()-st.first,Initial=st.initial}); if st.world then emit('streamed',{Event='Removing',Snapshot=row,FirstSeen=st.first}) end
+        if C.guis[o] then gui(o,st,'Removing') end
+        if C.audioObjects[o] then audio(o,'Removing'); if st.soundPlaying and st.soundStart and C.sounds[st.soundAsset] then C.sounds[st.soundAsset].ObservedDuration+=now()-st.soundStart end end
+        if C.animators[o] then for t,a in pairs(C.tracks) do if a.animator==o then finishTrack(t,'AnimatorRemoved') end end end
+        if o:IsA('Tool') or o:IsA('Model') or o:IsA('ScreenGui') then state(o,'Removing',nil) end
+        C.removedIds[tostring(id(o))]=now(); disconnect(st.connections); C.live[o]=nil; C.animators[o]=nil; C.audioObjects[o]=nil; C.guis[o]=nil; C.parts[o]=nil; C.joints[o]=nil; C.inputObjects[o]=nil
+    end
+    local function sampleTracks(tnow)
+        for t,a in pairs(C.tracks) do if tnow>=a.next then
+            local s=trackState(t,a.humanoid); local last=a.last
+            local animation=read(t,'Animation'); local asset=animation and read(animation,'AnimationId'); local normalized=norm(asset)
+            if normalized and normalized~=a.asset then local old=a.asset; a.asset=normalized; local ctx=context(a.animator); ctx.Animator=ref(a.animator); a.entry=catalog(C.animations,asset,animation,'PlaybackAssetChanged',nil,ctx); if a.entry then if a.already then a.entry.AlreadyPlaying+=1 else a.entry.Reproductions+=1 end end; emit('playback',{Event='AssetResolvedOrChanged',PlaybackId=a.playback,Before=old,AssetId=normalized}) end
+            if not a.expected and math.abs(a.initialSpeed or 0)>0 and (s.Length or 0)>0 then a.expected=s.Length/math.abs(a.initialSpeed) end
+            if s.IsPlaying then a.lastPlayingPosition=s.TimePosition; a.notPlayingSince=nil else a.notPlayingSince=a.notPlayingSince or tnow end
+            local transition=s.Speed~=last.Speed or s.Priority~=last.Priority or s.WeightTarget~=last.WeightTarget or s.HumanoidState~=last.HumanoidState or s.IsPlaying~=last.IsPlaying
+            local weight=math.abs((s.WeightCurrent or 0)-(last.WeightCurrent or 0))>0.025; local reset=(s.TimePosition or 0)<(last.TimePosition or 0)-0.12 and (s.Speed or 0)>=0 and not s.Looped
+            if transition or weight or reset then a.fastUntil=tnow+0.5 end
+            a.next=tnow+(tnow<a.fastUntil and 0.05 or 0.25)
+            local overlaps={}; for ot,other in pairs(C.tracks) do if ot~=t and other.animator==a.animator and other.last.Priority==s.Priority and other.last.IsPlaying then overlaps[#overlaps+1]=other.playback end end
+            emit('playback',{Event='Sample',PlaybackId=a.playback,State=s,Transition=transition,WeightChanged=weight,PositionResetCandidate=reset,SamePriority=overlaps})
+            a.last=s; if (a.stopped and tnow-a.stopped>4) or (a.notPlayingSince and tnow-a.notPlayingSince>4) then finishTrack(t,'StoppedWithoutEnded') end
+        end end
+    end
+    local function actions()
+        local service=game:GetService('ContextActionService'); local ok,info=pcall(function() return service:GetAllBoundActionInfo() end); local out={}
+        if ok then for n,v in pairs(info) do local row={}; for k,x in pairs(v) do local yes,y=pcall(serializeValue,x); if yes then row[k]=y end end; local yes,b=pcall(function() return service:GetButton(n) end); if yes then row.TouchButton=ref(b) end; out[n]=row end end
+        local objects={}; for o in pairs(C.inputObjects) do objects[tostring(id(o))]={Instance=ref(o),Properties=props(o,{'Enabled','Priority','Sink','Type','KeyCode','InputType','PressedThreshold','ReleasedThreshold','Scale','UIObject','InputAction','InputContext','Vector2Scale','Vector3Scale'})} end
+        local data={BoundActions=out,InputObjects=objects,QuerySucceeded=ok}; local k=key(data); if C.actionKey~=k then C.actionKey=k; emit('inputs',data) end
+    end
+    local function assemblies()
+        local groups={}; for p in pairs(C.parts) do local root=read(p,'AssemblyRootPart'); if root then local rid=id(root); local a=groups[rid]; if not a then a={Root=ref(root),Properties=props(root,{'AssemblyMass','AssemblyCenterOfMass','AssemblyLinearVelocity','AssemblyAngularVelocity','Anchored','CFrame'}),Parts={},Constraints={}}; groups[rid]=a; local m=root:FindFirstAncestorOfClass('Model'); if m then local ok,cf,size=pcall(function() return m:GetBoundingBox() end); if ok then a.Model=ref(m); a.Bounds={CFrame=serializeValue(cf),Size=serializeValue(size)} end end end; a.Parts[#a.Parts+1]=id(p); local cf,sz=read(p,'CFrame'),read(p,'Size'); if cf and sz then local h=sz/2; local rx,uy,lz=cf.RightVector,cf.UpVector,cf.LookVector; local ex=Vector3.new(math.abs(rx.X)*h.X+math.abs(uy.X)*h.Y+math.abs(lz.X)*h.Z,math.abs(rx.Y)*h.X+math.abs(uy.Y)*h.Y+math.abs(lz.Y)*h.Z,math.abs(rx.Z)*h.X+math.abs(uy.Z)*h.Y+math.abs(lz.Z)*h.Z); local lo,hi=cf.Position-ex,cf.Position+ex; a._min=a._min and Vector3.new(math.min(a._min.X,lo.X),math.min(a._min.Y,lo.Y),math.min(a._min.Z,lo.Z)) or lo; a._max=a._max and Vector3.new(math.max(a._max.X,hi.X),math.max(a._max.Y,hi.Y),math.max(a._max.Z,hi.Z)) or hi end end end
+        for o in pairs(C.live) do if o:IsA('Constraint') or o:IsA('JointInstance') or o:IsA('WeldConstraint') then local a=read(o,'Part0'); local b=read(o,'Part1'); local aa=read(o,'Attachment0'); local bb=read(o,'Attachment1'); a=a or (aa and aa.Parent); b=b or (bb and bb.Parent); local ra=a and read(a,'AssemblyRootPart'); local rb=b and read(b,'AssemblyRootPart'); local g=ra and groups[id(ra)]; if g then g.Constraints[#g.Constraints+1]={Instance=ref(o),OtherRoot=ref(rb),Properties=props(o,{'Enabled','Active','Part0','Part1','Attachment0','Attachment1'})} end end end
+        for rid,a in pairs(groups) do table.sort(a.Parts); table.sort(a.Constraints,function(x,y) return x.Instance.Id<y.Instance.Id end); if a._min and a._max then a.AssemblyBounds={Min=serializeValue(a._min),Max=serializeValue(a._max),Size=serializeValue(a._max-a._min)} end; a._min=nil; a._max=nil; local k=key(a); if C.assemblyKeys[rid]~=k then C.assemblyKeys[rid]=k; emit('physics',a) end end
+        for rid in pairs(C.assemblyKeys) do if not groups[rid] then C.assemblyKeys[rid]=nil; emit('physics',{RootId=rid,Removed=true}) end end
+    end
+    local function rigMotion()
+        local active={}; for _,a in pairs(C.tracks) do if a.rig then local r=active[a.rig] or {}; active[a.rig]=r; r[#r+1]={PlaybackId=a.playback,State=a.last} end end
+        local groups={}; for j in pairs(C.joints) do local _,_,rig=context(j); if rig and active[rig] then local g=groups[rig] or {}; groups[rig]=g; g[#g+1]={Joint=ref(j),Properties=props(j,{'Transform','C0','C1','CFrame','WorldCFrame','Part0','Part1','TransformedWorldCFrame'})} end end
+        for rig,joints in pairs(groups) do emit('rig',{Rig=ref(rig),Tracks=active[rig],Joints=joints}) end
+    end
+    local function terrain()
+        local t=workspace:FindFirstChildOfClass('Terrain'); local char=LocalPlayer and LocalPlayer.Character; local root=char and char:FindFirstChild('HumanoidRootPart'); local cam=workspace.CurrentCamera; local pos=root and root.Position or cam and cam.CFrame.Position; if not t or not pos then return end
+        local size=64; local cx,cy,cz=math.floor(pos.X/size),math.floor(pos.Y/size),math.floor(pos.Z/size)
+        for dx=-1,1 do for dy=-1,1 do for dz=-1,1 do
+            local x,y,z=cx+dx,cy+dy,cz+dz; local k=x..'_'..y..'_'..z
+            if not C.terrainSeen[k] then C.terrainSeen[k]=true; C.terrainQueue[#C.terrainQueue+1]={x,y,z,k} end
+        end end end
+        local q=table.remove(C.terrainQueue,1); if not q then return end
+        local min=Vector3.new(q[1]*size,q[2]*size,q[3]*size); local region=Region3.new(min,min+Vector3.new(size,size,size)):ExpandToGrid(4)
+        local ok,m,o=pcall(function() return t:ReadVoxels(region,4) end); local runs={}; local previous
+        local liquid; local channelsOk,channels=pcall(function() return t:ReadVoxelChannels(region,4,{'LiquidOccupancy'}) end); if channelsOk and type(channels)=='table' then liquid=channels.LiquidOccupancy end
+        if ok then for x=1,#m do for y=1,#m[x] do for z=1,#m[x][y] do local mat=tostring(m[x][y][z]); local occ=o[x][y][z]; local water=liquid and liquid[x] and liquid[x][y] and liquid[x][y][z] or (mat=='Enum.Material.Water' and occ or 0); if previous and previous.Material==mat and previous.Occupancy==occ and previous.WaterOccupancy==water then previous.Count+=1 else previous={Material=mat,Occupancy=occ,WaterOccupancy=water,Count=1}; runs[#runs+1]=previous end end end end end
+        local file='terrain/'..q[4]..'.json'; local wrote=F.writeJSONDocument(OUTPUT_FOLDER..'/'..file,{DumpId=currentDumpId,Origin=serializeValue(min),Size=size,Resolution=4,Order='X,Y,Z',Encoding='RLE',ReadSucceeded=ok,Runs=runs,Error=not ok and tostring(m) or nil},file,nil,false); C.terrainFiles[#C.terrainFiles+1]={File=file,ReadSucceeded=ok,Written=wrote}; if not ok or not wrote then C.terrainAttempts[q[4]]=(C.terrainAttempts[q[4]] or 0)+1; if C.terrainAttempts[q[4]]<2 then C.terrainSeen[q[4]]=nil end end
+    end
+    local function availability(final)
+        local cp=game:GetService('ContentProvider'); local ids={}; for n in pairs(F.V38.AssetIndex) do ids[n]=true end; for n in pairs(C.animations) do ids[n]=true end; for n in pairs(C.sounds) do ids[n]=true end
+        local processed=0; local queue={}; for n in pairs(ids) do if not C.assetStatus[n] or now()-C.assetStatus[n].Time>15 then queue[#queue+1]=n end end; table.sort(queue,function(a,b) local aa=C.assetStatus[a]; local bb=C.assetStatus[b]; return (aa and aa.Time or -1)<(bb and bb.Time or -1) end); for _,n in ipairs(queue) do if not C.assetStatus[n] or now()-C.assetStatus[n].Time>15 then local ok,v=pcall(function() return cp:GetAssetFetchStatus('rbxassetid://'..n) end); local row={Id=n,Status=ok and tostring(v) or 'QueryUnavailable',Error=not ok and tostring(v) or nil,Time=now()}; C.assetStatus[n]=row; emit('availability',row); processed+=1; if not final and processed>=50 then break end end end
+    end
+    local function safe(name,fn) local ok,err=pcall(fn); if not ok then C.errors[name]=(C.errors[name] or 0)+1; C.errorSamples[name]=tostring(err) end end
+    local function flushStates()
+        if #C.stateWindow==0 then return end
+        local categories={}; for _,e in ipairs(C.stateWindow) do local name=string.lower(e.Name or ''); local kind=e.Kind; if kind=='CharacterAdded' or kind=='CharacterRemoving' then categories.CharacterLifecycle=true elseif kind=='MenuVisibility' then categories.MenuTransition=true elseif name:find('round',1,true) or name:find('match',1,true) then categories.PossibleRoundOrMatchChange=true elseif name:find('map',1,true) or name:find('arena',1,true) then categories.PossibleMapChange=true elseif kind=='Equipped' or kind=='Unequipped' then categories.ToolTransition=true end end
+        emit('state_groups',{Evidence=C.stateWindow,CandidateCategories=categories,Hypothesis='Temporally associated observations; labels are hypotheses, not confirmed server states'}); C.stateWindow={}
+    end
+    function C.start()
+        if C.active then return end
+        C.active=true; C.live={}; C.buffers={}; C.animations={}; C.sounds={}; C.tracks={}; C.animators={}; C.playbackCounter=0; C.graph={}; C.graphKeys={}; C.removedIds={}; C.audio={}; C.audioObjects={}; C.guis={}; C.parts={}; C.joints={}; C.inputObjects={}; C.stateWindow={}; C.assetStatus={}; C.otherAssets={}; C.assemblyKeys={}; C.terrainSeen={}; C.terrainAttempts={}; C.terrainQueue={}; C.terrainFiles={}; C.errors={}; C.errorSamples={}; C.connections={}
+        F.ensureFolder(OUTPUT_FOLDER..'/capture_segments'); F.ensureFolder(OUTPUT_FOLDER..'/terrain')
+        connect(game,'DescendantAdded',function(o) observe(o,false) end,C.connections); connect(game,'DescendantRemoving',remove,C.connections)
+        local cas=game:GetService('ContextActionService'); for _,ev in ipairs({'BoundActionAdded','BoundActionChanged','BoundActionRemoved'}) do connect(cas,ev,function() actions() end,C.connections) end
+        task.spawn(function() local last={}; while C.active do local t=now(); safe('Tracks',function() sampleTracks(t) end)
+            for o in pairs(C.guis) do local st=C.live[o]; if st and st.dirty and t>=(st.nextGui or 0) then safe('Gui',function() local done=t-st.lastGuiChange>0.15; gui(o,st,done and 'Final' or 'Intermediate'); st.dirty=not done; st.nextGui=t+0.08 end) end end
+            local function periodic(name,interval,fn) if t-(last[name] or -interval)>=interval then last[name]=t; safe(name,fn) end end
+            periodic('Animators',0.5,function() for animator in pairs(C.animators) do local ok,ts=pcall(function() return animator:GetPlayingAnimationTracks() end); if ok then for _,t in ipairs(ts) do if not C.tracks[t] then beginTrack(t,animator,true) end end end end end); periodic('Inputs',0.5,actions); periodic('Physics',1,assemblies); periodic('Rig',0.15,rigMotion); periodic('Terrain',0.25,terrain); periodic('Availability',0.5,availability)
+            periodic('Audio',0.5,function() for o in pairs(C.audioObjects) do audio(o,'Sample') end end)
+            periodic('ReferenceGraph',0.1,function() local cursor=C.graphCursor; if cursor and not C.live[cursor] then cursor=nil end; for _=1,80 do local o=next(C.live,cursor); if not o then C.graphCursor=nil; break end; graph(o); cursor=o; C.graphCursor=o end end)
+            periodic('StateGroups',1,flushStates)
+            periodic('Flush',3,function() for cat in pairs(C.buffers) do C.flush(cat) end end)
+            task.wait(0.05)
+        end end)
+        local initial=game:GetDescendants()
+        for i,o in ipairs(initial) do if not C.active then break end; if o:IsDescendantOf(game) then safe('InitialObservation',function() observe(o,true) end) end; if i%128==0 then task.wait() end end
+        safe('InitialActions',actions); safe('InitialPhysics',assemblies)
+    end
+    function C.stop()
+        if not C.active then return end
+        safe('FinalActions',actions); safe('FinalPhysics',assemblies); safe('FinalRig',rigMotion)
+        for t in pairs(C.tracks) do finishTrack(t,'CaptureEnded') end
+        for o in pairs(C.guis) do local st=C.live[o]; if st and st.dirty then safe('GuiFinal',function() gui(o,st,'CaptureEnded') end) end end
+        for o in pairs(C.audioObjects) do local st=C.live[o]; if st and st.soundPlaying and st.soundStart and C.sounds[st.soundAsset] then C.sounds[st.soundAsset].ObservedDuration+=now()-st.soundStart end end
+        if #C.terrainFiles==0 then safe('TerrainFinal',terrain) end; local terrainBudget=math.min(#C.terrainQueue,27); for _=1,terrainBudget do safe('TerrainFinal',terrain) end
+        flushStates(); safe('AvailabilityFinal',function() availability(true) end)
+        C.active=false; disconnect(C.connections); for _,st in pairs(C.live) do disconnect(st.connections) end
+        for t in pairs(F.V38.TrackMarkerNames or {}) do F.V38.releaseObserver(t) end
+        for _,item in pairs(F.V38.MarkerLookupCache or {}) do if item.Status=='Pending' or item.Status=='Loading' then item.Status='NotCompletedBeforeCaptureEnd' end end
+        for cat in pairs(C.buffers) do C.flush(cat) end
+    end
+    function C.v38Archives() local out={}; for cat in pairs(C.buffers or {}) do if cat:match("^v38_") then out[cat]=document(cat) end end; return out end
+    function C.export(writtenFiles)
+        if not C.buffers then return end
+        C.stop()
+        local function write(name,d)
+            if writtenFiles then for i=#writtenFiles,1,-1 do if writtenFiles[i].File==name then table.remove(writtenFiles,i) end end end
+            F.writeJSONDocument(OUTPUT_FOLDER..'/'..name,d,name,writtenFiles,false)
+        end
+        if writtenFiles then for _,b in pairs(C.buffers) do for _,seg in ipairs(b.Parts) do writtenFiles[#writtenFiles+1]={File=seg.File,Success=true,Required=false,Records=seg.Count} end end; for _,chunk in ipairs(C.terrainFiles) do writtenFiles[#writtenFiles+1]={File=chunk.File,Success=chunk.Written,Required=false} end end
+        local function catdoc(map,cat) local d=document(cat); d.Assets=map; d.UniqueAssets=count(map); return d end
+        local animationDoc=catdoc(C.animations,'animations'); animationDoc.MarkerLookups=F.V38.MarkerLookupCache or {}; write('animation_catalogue.json',animationDoc); write('animation_playback_analysis.json',document('playback'))
+        write('streamed_instances.json',document('streamed')); write('transient_instances.json',document('transient')); write('input_actions.json',document('inputs'))
+        local au=document('audio'); au.Nodes=C.audio; au.Wires={}; for _,node in pairs(C.audio) do if node.Instance.ClassName=='Wire' then au.Wires[#au.Wires+1]={Wire=node.Instance,Source=node.Properties.SourceInstance,Target=node.Properties.TargetInstance,SourcePin=node.Properties.SourceName,TargetPin=node.Properties.TargetName,Connected=node.Properties.Connected} end end; write('audio_graph.json',au); write('sound_catalogue.json',catdoc(C.sounds,'audio')); write('physics_assemblies.json',document('physics'))
+        local guiDoc=document('gui'); write('runtime_gui.json',{DumpId=currentDumpId,Enabled=CONFIG.RuntimeTraceGui,Active=false,Frozen=runtimeHookState.Frozen,RollingWindow=true,WindowSeconds=CONFIG.RuntimeRingWindowSeconds,Total=#guiCapture.Records,Changes=guiCapture.Records,Differential=guiDoc})
+        write('observed_state_transitions.json',{DumpId=currentDumpId,Observations=document('states'),Groups=document('state_groups')}); write('rig_motion.json',document('rig'))
+        local incoming={}; for src,links in pairs(C.graph) do for property,target in pairs(links) do local s=tostring(target); incoming[s]=incoming[s] or {}; incoming[s][#incoming[s]+1]={Source=src,Property=property} end end
+        local gd=document('references'); local outgoing={}; for src,links in pairs(C.graph) do outgoing[tostring(src)]=links end; gd.Outgoing=outgoing; gd.Incoming=incoming; gd.RemovedInstanceIds=C.removedIds; write('instance_reference_graph.json',gd)
+        local av=document('availability'); av.Latest=C.assetStatus; av.OtherContent=C.otherAssets; av.Caveat='Fetch status is not a permission diagnosis; no forced loads'; write('asset_availability.json',av)
+        write('terrain/index.json',{DumpId=currentDumpId,Chunks=C.terrainFiles,Pending=#C.terrainQueue,Scope='Naturally visited client regions only',Errors=C.errors})
+        write('capture_coverage.json',{DumpId=currentDumpId,Errors=C.errors,ErrorSamples=C.errorSamples,ClientVisibleOnly=true,SegmentDirectory='capture_segments',MarkerLookup=F.V38.MarkerLookupCache})
+        write('instances.json',F.buildInstanceIndex())
+    end
+end
+
+F.installCapture39()
+
 function F.run()
     if type(shared) == "table" then
         activeRegistry = shared
@@ -9433,6 +9717,7 @@ function F.run()
     checkpointStage("runtime_start")
     runtimeStartedAt = os.clock()
     F.startScriptDiscovery()
+    F.Capture39.start()
     F.startRuntimeTrace()
     if SELECTION.AvatarInspection then F.startAvatarInspection() end
 
@@ -9446,7 +9731,8 @@ function F.run()
             task.wait(math.min(1, math.max(0.03, endsAt - os.clock())))
         end
         F.finishAvatarInspection()
-        F.V38.export(nil)
+        local avatarWrittenFiles={}
+        F.V38.export(avatarWrittenFiles)
         snapshotBusy = false
         snapshotFinalized = true
         F.writeSafe(ERRORS_FILE, F.encodeJSON(errors, "errors.json"))
@@ -9463,7 +9749,7 @@ function F.run()
             Schema = SCHEMA_NAME, SchemaVersion = SCHEMA_VERSION,
             DumpId = currentDumpId, Complete = true, Status = "Complete",
             Stage = "complete", Mode = "AvatarInspectionOnly", Selection = SELECTION,
-            Folder = OUTPUT_FOLDER, Files = { "avatar_inspection.json", "meta.json", "manifest.json" },
+            Folder = OUTPUT_FOLDER, Files = avatarWrittenFiles,
             GeneratedAtUnix = os.time()
         }, "manifest.json"))
         currentStage = "complete"
@@ -9483,6 +9769,8 @@ function F.run()
         snapshotFinalized = true
         checkpointStage("runtime_only")
         F.finishRuntimeTraceAfterSnapshot()
+        local runtimeWrittenFiles={}
+        F.V38.export(runtimeWrittenFiles)
         if SELECTION.AvatarInspection then
             F.finishAvatarInspection()
         end
@@ -9501,7 +9789,7 @@ function F.run()
             Schema = SCHEMA_NAME, SchemaVersion = SCHEMA_VERSION,
             DumpId = currentDumpId, Complete = true, Status = "Complete",
             Stage = "complete", Mode = "RuntimeOnly", Selection = SELECTION,
-            Folder = OUTPUT_FOLDER, GeneratedAtUnix = os.time()
+            Folder = OUTPUT_FOLDER, Files=runtimeWrittenFiles, GeneratedAtUnix = os.time()
         }, "manifest.json"))
         currentStage = "complete"
         if flushRecovery then flushRecovery(true) end
@@ -9647,10 +9935,9 @@ function F.run()
     stateDocument = nil
     instanceIndex = nil
 
-    -- Resolve any early runtime references while snapshot metadata still exists,
-    -- then release the largest metadata table before the post-snapshot trace window.
+    -- Resolve early references now and retain the identity index through the post-snapshot window.
     F.backfillRuntimeIds()
-    table.clear(instanceMetaById)
+    -- Retain identity metadata until the dynamic capture is exported.
     F.releaseTemporaryMemory()
 
     checkpointStage("write_static_indexes")
@@ -10132,7 +10419,7 @@ function F.run()
             RuntimeEventsFile = SELECTION.Runtime and OUTPUT_FOLDER .. "/runtime_v38_events.json" or nil,
             AssetCatalogueFile = (SELECTION.Visuals or SELECTION.AvatarInspection) and OUTPUT_FOLDER .. "/asset_catalogue.json" or nil,
             SourceGraphFile = (SELECTION.LocalSources or SELECTION.ModuleSources) and OUTPUT_FOLDER .. "/source_dependency_graph.json" or nil,
-            Observers = F.V38.ObservedCount, RuntimeEvents = #F.V38.Events,
+            Observers = F.V38.ObservedTotal or 0, RuntimeEvents = F.V38.EventTotal or 0,
             EventsOmitted = F.V38.EventOmitted
         },
         Player = LocalPlayer and {
