@@ -9364,11 +9364,61 @@ function F.installCapture39()
         for k in pairs(b) do if a[k]==nil then return false end end
         return true
     end
-    -- Budget cooperative scans. Event callbacks never call this or write files.
+    -- Existing UI choices are the only source of capture policy.
+    function C.makePolicy(selection)
+        local structure=selection.Structure==true
+        local visuals=selection.Visuals==true
+        local players=selection.PlayersTools==true or selection.AvatarInspection==true
+        local runtime=selection.Runtime==true
+        local gui=selection.GUI==true
+        local values=selection.Values==true
+        return {Structure=structure, Streaming=structure, References=structure, Physics=structure, Terrain=structure,
+            Animations=visuals or players or runtime, Playback=visuals or players or runtime,
+            Rig=players, Audio=visuals, Assets=visuals, Gui=gui, States=values,
+            Inputs=runtime, Runtime=runtime, Transient=structure or runtime,
+            RuntimeOnly=runtime and not (structure or visuals or players or gui or values or selection.Scripts or selection.LocalSources or selection.ModuleSources or selection.Remotes or selection.InteractionResearch),
+            Scripts=selection.Scripts==true or selection.LocalSources==true or selection.ModuleSources==true,
+            Remotes=selection.Remotes==true, Research=selection.InteractionResearch==true,
+            Players=players, Visuals=visuals,
+            Enabled=structure or visuals or players or runtime or gui or values}
+    end
+    -- Fast class rejection precedes identifiers, properties, serialization and connections.
+    local function classify(o,initial)
+        local p=C.policy; local cl=o.ClassName
+        local anim=p.Animations and (cl=='Animation' or cl=='Animator' or cl=='Humanoid' or cl=='HumanoidDescription')
+        local audio=p.Audio and (cl=='Sound' or cl=='Wire' or cl=='SoundGroup' or cl:match('^Audio')~=nil or o:IsA('SoundEffect'))
+        local gui=p.Gui and (F.GUI_CLASSES[cl] or o:IsA('UIComponent'))
+        local assets=p.Assets and F.V38.AssetFields[cl]~=nil
+        local part=p.Physics and o:IsA('BasePart')
+        local constraint=p.Physics and (o:IsA('Constraint') or o:IsA('JointInstance') or cl=='WeldConstraint')
+        local joint=p.Rig and (cl=='Motor6D' or cl=='Bone')
+        local input=p.Inputs and (cl=='InputContext' or cl=='InputAction' or cl=='InputBinding')
+        local states=false
+        if p.States then
+            states=o:IsA('ValueBase') or cl=='Tool' or cl=='ScreenGui' or cl=='Player' or cl=='Humanoid' or cl=='Model'
+            if not states then local ok,attrs=pcall(o.GetAttributes,o); states=ok and next(attrs)~=nil end
+        end
+        local player=p.Players and (cl=='Player' or cl=='Tool' or cl=='Backpack' or cl=='Accessory')
+        local script=p.Scripts and SCRIPT_BUCKETS[cl]~=nil
+        local remote=p.Remotes and REMOTE_BUCKETS[cl]~=nil
+        local relevant=anim or audio or gui or assets or part or constraint or joint or input or states or player or script or remote
+        local life=p.Structure or (p.Runtime and (relevant or (not initial and p.RuntimeOnly)))
+        if not (life or anim or audio or gui or assets or part or constraint or joint or input or states) then return nil end
+        return {Class=cl, Animation=anim, Audio=audio, Gui=gui, Assets=assets, Part=part, Constraint=constraint, Joint=joint, Input=input, State=states, Lifecycle=life}
+    end
+    C.classify=classify
+    -- Budget cooperative scans using measured frame duration. Event callbacks do not yield.
+    local function frameBudget()
+        local dt=C.frameSeconds or 1/60
+        if dt>1/25 then return 0.0015 end
+        if dt>1/40 then return 0.0025 end
+        if dt>1/55 then return 0.004 end
+        return 0.007
+    end
     local function budget()
         local started=os.clock()
         return function()
-            if os.clock()-started>=0.0015 then task.wait(); started=os.clock() end
+            if os.clock()-started>=frameBudget() then task.wait(); started=os.clock() end
         end
     end
     local function norm(v) if v==nil then return nil end; local s=tostring(v); local n=s:match('^rbxassetid://(%d+)$') or s:match('[?&]id=(%d+)') or s:match('^%s*(%d+)%s*$'); if n and tonumber(n)>0 then return n end end
@@ -9521,18 +9571,25 @@ function F.installCapture39()
     local function observe(o,initial)
         if not C.active or C.live[o] or o==selectionGui or (selectionGui and o:IsDescendantOf(selectionGui)) then return end
         if runtimeCoreGui and o:IsDescendantOf(runtimeCoreGui) then return end
+        local flags=classify(o,initial); if not flags then return end
         if CONFIG.SkipEngineInternals then local p=o; while p and p.Parent and p.Parent~=game do p=p.Parent end; if p and (p.Name=='CorePackages' or p.Name=='CoreGui') then return end end
-        local st={connections={},first=now(),initial=initial}; C.live[o]=st; C.removedIds[tostring(id(o))]=nil; local cl=F.safeClassName(o); local ok,row=pcall(snapshot,o)
+        C.matched+=1
+        local st={connections={},first=now(),initial=initial,flags=flags}; C.live[o]=st; C.removedIds[tostring(id(o))]=nil; local cl=flags.Class
+        local ok,row=true,nil
+        if flags.Lifecycle then ok,row=pcall(snapshot,o) else
+            local parent=read(o,'Parent'); row={Id=id(o),ParentId=parent and id(parent),Name=F.safeName(o),ClassName=cl,Path=F.safeFullName(o)}
+        end
         if not ok then C.errors.Snapshot=(C.errors.Snapshot or 0)+1; row={Id=id(o),ParentId=read(o,'Parent') and id(o.Parent),Name=F.safeName(o),ClassName=cl,Path=F.safeFullName(o),SnapshotError=tostring(row)} end
-        st.row={Id=row.Id,ParentId=row.ParentId,Name=row.Name,ClassName=row.ClassName,Path=row.Path,PropertiesUnavailableOnRemoval=true}; st.propertyNames={}; for p in pairs(row.Properties or {}) do st.propertyNames[p]=true end; F.V38.trackAssets(o,row.Properties,'Capture39')
-        st.world=o:IsDescendantOf(workspace); local phase=initial and 'Initial' or 'Appeared'; lifecycle(st,phase,row,st.world and phase or nil)
-        graph(o)
-        changed(o,'Parent',function()
+        st.row={Id=row.Id,ParentId=row.ParentId,Name=row.Name,ClassName=row.ClassName,Path=row.Path,PropertiesUnavailableOnRemoval=true}; st.propertyNames={}; for p in pairs(row.Properties or {}) do st.propertyNames[p]=true end; if flags.Assets then F.V38.trackAssets(o,row.Properties,'Capture39') end
+        st.world=C.policy.Streaming and o:IsDescendantOf(workspace); local phase=initial and 'Initial' or 'Appeared'
+        if flags.Lifecycle then lifecycle(st,phase,row,st.world and phase or nil) end
+        if C.policy.References then graph(o) end
+        if flags.Lifecycle then changed(o,'Parent',function()
             if not C.live[o] then return end
-            local inWorld=o:IsDescendantOf(workspace); local current=snapshot(o)
-            lifecycle(st,'Reparented',current,(st.world or inWorld) and (inWorld and 'ReparentedInWorld' or 'LeftWorld') or nil); st.world=inWorld; graph(o)
-        end,st.connections)
-        local assetFields=F.V38.AssetFields[cl]
+            local inWorld=C.policy.Streaming and o:IsDescendantOf(workspace); local current=snapshot(o)
+            lifecycle(st,'Reparented',current,(st.world or inWorld) and (inWorld and 'ReparentedInWorld' or 'LeftWorld') or nil); st.world=inWorld; if C.policy.References then graph(o) end
+        end,st.connections) end
+        local assetFields=flags.Assets and F.V38.AssetFields[cl]
         if assetFields then for property,enabled in pairs(assetFields) do if enabled then
             local function updateAsset()
                 local raw=read(o,property); if raw==nil then return end
@@ -9546,32 +9603,35 @@ function F.installCapture39()
             end
             updateAsset(); changed(o,property,updateAsset,st.connections)
         end end end
-        if cl=='Animation' then local function update() local e=catalog(C.animations,read(o,'AnimationId'),o,'AnimationInstance'); if e then emit('animations',{Instance=ref(o),AssetId=e.Id}) end end; update(); changed(o,'AnimationId',update,st.connections) end
-        if cl=='Animator' then C.animators[o]=true; connect(o,'AnimationPlayed',function(t) beginTrack(t,o,false) end,st.connections); local ok,ts=pcall(function() return o:GetPlayingAnimationTracks() end); if ok then for _,t in ipairs(ts) do beginTrack(t,o,true) end end end
-        if cl=='HumanoidDescription' then for _,k in ipairs(descriptionKeys) do local function update() catalog(C.animations,read(o,k),o,'HumanoidDescription.'..k) end; update(); changed(o,k,update,st.connections) end end
-        if cl=='Humanoid' then description(o); connect(o,'ApplyDescriptionFinished',function() description(o) end,st.connections); connect(o,'StateChanged',function(a,b) state(o,'HumanoidState',{Before=tostring(a),After=tostring(b)}) end,st.connections) end
-        if cl=='Sound' or cl=='Wire' or cl=='SoundGroup' or cl:match('^Audio') or o:IsA('SoundEffect') then C.audioObjects[o]=true; audio(o,initial and 'Initial' or 'Appeared'); if cl=='Sound' then for _,ev in ipairs({'Played','Paused','Resumed','Stopped','Ended','DidLoop'}) do connect(o,ev,function() audio(o,ev); emit('audio',{Id=id(o),Event=ev,Properties=props(o,audioKeys)}) end,st.connections) end end; for _,p in ipairs({'SoundId','AssetId','Asset','Playing','IsPlaying','SourceInstance','TargetInstance','SourceName','TargetName'}) do changed(o,p,function() audio(o,'Changed') end,st.connections) end end
-        if F.GUI_CLASSES[cl] or o:IsA('UIComponent') then C.guis[o]=true; st.transition=0; gui(o,st,'Initial'); for _,p in ipairs(guiKeys) do changed(o,p,function() if not st.dirty then st.transition+=1; st.transitionStart=now(); st.nextGui=0 end; st.dirty=true; C.dirtyGuis[o]=true; st.lastGuiChange=now() end,st.connections) end end
-        for p in pairs(st.propertyNames) do local v=read(o,p); if typeof(v)=='Instance' then changed(o,p,function() graph(o) end,st.connections) end end
-        if o:IsA('BasePart') then C.parts[o]=true end
-        if o:IsA('Constraint') or o:IsA('JointInstance') or o:IsA('WeldConstraint') then C.constraints[o]=true end
-        if o:IsA('Motor6D') or o:IsA('Bone') then local _,_,rig=context(o); C.joints[o]={Rig=rig}; connect(o,'AncestryChanged',function() if C.joints[o] then local _,_,r=context(o); C.joints[o].Rig=r end end,st.connections) end
-        if cl=='InputContext' or cl=='InputAction' or cl=='InputBinding' then C.inputObjects[o]=true end
+        if flags.Animation and cl=='Animation' then local function update() local e=catalog(C.animations,read(o,'AnimationId'),o,'AnimationInstance'); if e then emit('animations',{Instance=ref(o),AssetId=e.Id}) end end; update(); changed(o,'AnimationId',update,st.connections) end
+        if flags.Animation and cl=='Animator' then C.animators[o]=true; connect(o,'AnimationPlayed',function(t) beginTrack(t,o,false) end,st.connections); local ok,ts=pcall(function() return o:GetPlayingAnimationTracks() end); if ok then for _,t in ipairs(ts) do beginTrack(t,o,true) end end end
+        if flags.Animation and cl=='HumanoidDescription' then for _,k in ipairs(descriptionKeys) do local function update() catalog(C.animations,read(o,k),o,'HumanoidDescription.'..k) end; update(); changed(o,k,update,st.connections) end end
+        if flags.Animation and cl=='Humanoid' then description(o); connect(o,'ApplyDescriptionFinished',function() description(o) end,st.connections) end
+        if flags.State and cl=='Humanoid' then connect(o,'StateChanged',function(a,b) state(o,'HumanoidState',{Before=tostring(a),After=tostring(b)}) end,st.connections) end
+        if flags.Audio then C.audioObjects[o]=true; audio(o,initial and 'Initial' or 'Appeared'); if cl=='Sound' then for _,ev in ipairs({'Played','Paused','Resumed','Stopped','Ended','DidLoop'}) do connect(o,ev,function() audio(o,ev); emit('audio',{Id=id(o),Event=ev,Properties=props(o,audioKeys)}) end,st.connections) end end; for _,p in ipairs({'SoundId','AssetId','Asset','Playing','IsPlaying','SourceInstance','TargetInstance','SourceName','TargetName'}) do changed(o,p,function() audio(o,'Changed') end,st.connections) end end
+        if flags.Gui then C.guis[o]=true; st.transition=0; gui(o,st,'Initial'); for _,p in ipairs(guiKeys) do changed(o,p,function() if not st.dirty then st.transition+=1; st.transitionStart=now(); st.nextGui=0 end; st.dirty=true; C.dirtyGuis[o]=true; st.lastGuiChange=now() end,st.connections) end end
+        if C.policy.References then for p in pairs(st.propertyNames) do local v=read(o,p); if typeof(v)=='Instance' then changed(o,p,function() graph(o) end,st.connections) end end end
+        if flags.Part then C.parts[o]=true end
+        if flags.Constraint then C.constraints[o]=true end
+        if flags.Joint then local _,_,rig=context(o); C.joints[o]={Rig=rig}; connect(o,'AncestryChanged',function() if C.joints[o] then local _,_,r=context(o); C.joints[o].Rig=r end end,st.connections) end
+        if flags.Input then C.inputObjects[o]=true end
+        if flags.State then
         if o:IsA('ValueBase') then changed(o,'Value',function() state(o,'ValueChanged',props(o,{'Value'})) end,st.connections) end
         if cl=='Tool' or cl=='ScreenGui' or cl=='Model' then state(o,initial and 'Initial' or 'Appeared',nil) end
         if cl=='ScreenGui' then changed(o,'Enabled',function() state(o,'MenuVisibility',props(o,{'Enabled'})) end,st.connections) end
         if cl=='Player' then connect(o,'CharacterAdded',function(ch) state(o,'CharacterAdded',ref(ch)) end,st.connections); connect(o,'CharacterRemoving',function(ch) state(o,'CharacterRemoving',ref(ch)) end,st.connections) end
         if cl=='Tool' then connect(o,'Equipped',function() state(o,'Equipped',nil) end,st.connections); connect(o,'Unequipped',function() state(o,'Unequipped',nil) end,st.connections) end
         connect(o,'AttributeChanged',function(n) state(o,'AttributeChanged',{Name=n,Value=F.getAttributes(o)[n]}) end,st.connections)
+        end
     end
     local function remove(o)
         local st=C.live[o]; if not st then return end
-        local ok,row=pcall(snapshot,o); row=ok and row or st.row
-        lifecycle(st,'Removing',row,st.world and 'Removing' or nil,{FirstSeen=st.first,ObservedLifetime=now()-st.first,Initial=st.initial})
+        if st.flags.Lifecycle or C.policy.Runtime then local ok,row=pcall(snapshot,o); row=ok and row or st.row
+        lifecycle(st,'Removing',row,st.world and 'Removing' or nil,{FirstSeen=st.first,ObservedLifetime=now()-st.first,Initial=st.initial}) end
         if C.guis[o] then gui(o,st,'Removing') end
         if C.audioObjects[o] then audio(o,'Removing'); if st.soundPlaying and st.soundStart and C.sounds[st.soundAsset] then C.sounds[st.soundAsset].ObservedDuration+=now()-st.soundStart end end
         if C.animators[o] then for t,a in pairs(C.tracks) do if a.animator==o then finishTrack(t,'AnimatorRemoved') end end end
-        if o:IsA('Tool') or o:IsA('Model') or o:IsA('ScreenGui') then state(o,'Removing',nil) end
+        if st.flags.State and (o:IsA('Tool') or o:IsA('Model') or o:IsA('ScreenGui')) then state(o,'Removing',nil) end
         C.removedIds[tostring(id(o))]=now(); disconnect(st.connections); C.live[o]=nil; C.animators[o]=nil; C.audioObjects[o]=nil; C.guis[o]=nil; C.dirtyGuis[o]=nil; C.parts[o]=nil; C.constraints[o]=nil; C.joints[o]=nil; C.inputObjects[o]=nil
     end
     local function sampleTracks(tnow)
@@ -9623,7 +9683,7 @@ function F.installCapture39()
         local file='terrain/'..q[4]..'.json'; local wrote=F.writeJSONDocument(OUTPUT_FOLDER..'/'..file,{DumpId=currentDumpId,Origin=serializeValue(min),Size=size,Resolution=4,Order='X,Y,Z',Encoding='RLE',ReadSucceeded=ok,Runs=runs,Error=not ok and tostring(m) or nil},file,nil,false,true); C.terrainFiles[#C.terrainFiles+1]={File=file,ReadSucceeded=ok,Written=wrote}; if not ok or not wrote then C.terrainAttempts[q[4]]=(C.terrainAttempts[q[4]] or 0)+1; if C.terrainAttempts[q[4]]<2 then C.terrainSeen[q[4]]=nil end end
     end
     local function availability(final)
-        local cp=game:GetService('ContentProvider'); local ids={}; for n in pairs(F.V38.AssetIndex) do ids[n]=true end; for n in pairs(C.animations) do ids[n]=true end; for n in pairs(C.sounds) do ids[n]=true end
+        local cp=game:GetService('ContentProvider'); local ids={}; if C.policy.Assets then for n in pairs(F.V38.AssetIndex) do ids[n]=true end end; for n in pairs(C.animations) do ids[n]=true end; for n in pairs(C.sounds) do ids[n]=true end
         local processed=0; local step=budget(); local queue={}; for n in pairs(ids) do if not C.assetStatus[n] or now()-C.assetStatus[n].Time>15 then queue[#queue+1]=n end end; table.sort(queue,function(a,b) local aa=C.assetStatus[a]; local bb=C.assetStatus[b]; return (aa and aa.Time or -1)<(bb and bb.Time or -1) end); for _,n in ipairs(queue) do step(); if not C.assetStatus[n] or now()-C.assetStatus[n].Time>15 then local ok,v=pcall(function() return cp:GetAssetFetchStatus('rbxassetid://'..n) end); local row={Id=n,Status=ok and tostring(v) or 'QueryUnavailable',Error=not ok and tostring(v) or nil,Time=now()}; C.assetStatus[n]=row; emit('availability',row); processed+=1; if not final and processed>=50 then break end end end
     end
     local function safe(name,fn) local ok,err=pcall(fn); if not ok then C.errors[name]=(C.errors[name] or 0)+1; C.errorSamples[name]=tostring(err) end end
@@ -9640,19 +9700,35 @@ function F.installCapture39()
     end
     function C.start()
         if C.active then return end
+        C.policy=C.makePolicy(SELECTION)
+        if not C.policy.Enabled then
+            F.log('Capture39: skipped (no matching capture options)')
+            return
+        end
+        C.matched=0; C.inspected=0; C.frameSeconds=1/60
+        local names={}; for name,enabled in pairs(C.policy) do if enabled and name~='Enabled' and name~='RuntimeOnly' then names[#names+1]=name end end; table.sort(names)
+        F.log('Capture39 enabled: '..table.concat(names,', '))
         C.active=true; C.stopping=false; C.workerRunning=false; C.pending=0; C.peakPending=0; C.categories={}; C.writerCursor=0; C.segmentWrites=0; C.segmentBytes=0; C.dirtyGuis={}; C.constraints={}; C.live={}; C.buffers={}; C.animations={}; C.sounds={}; C.tracks={}; C.animators={}; C.playbackCounter=0; C.graph={}; C.graphKeys={}; C.removedIds={}; C.audio={}; C.audioObjects={}; C.guis={}; C.parts={}; C.joints={}; C.inputObjects={}; C.stateWindow={}; C.assetStatus={}; C.otherAssets={}; C.assemblyKeys={}; C.terrainSeen={}; C.terrainAttempts={}; C.terrainQueue={}; C.terrainFiles={}; C.errors={}; C.errorSamples={}; C.connections={}
-        F.ensureFolder(OUTPUT_FOLDER..'/capture_segments'); F.ensureFolder(OUTPUT_FOLDER..'/terrain')
+        F.ensureFolder(OUTPUT_FOLDER..'/capture_segments'); if C.policy.Terrain then F.ensureFolder(OUTPUT_FOLDER..'/terrain') end
+        connect(game:GetService('RunService'),'Heartbeat',function(dt) if type(dt)=='number' and dt>0 then C.frameSeconds=C.frameSeconds*0.85+dt*0.15 end end,C.connections)
         connect(game,'DescendantAdded',function(o) observe(o,false) end,C.connections); connect(game,'DescendantRemoving',remove,C.connections)
-        local cas=game:GetService('ContextActionService'); for _,ev in ipairs({'BoundActionAdded','BoundActionChanged','BoundActionRemoved'}) do connect(cas,ev,function() C.actionsDirty=true end,C.connections) end
+        if C.policy.Inputs then local cas=game:GetService('ContextActionService'); for _,ev in ipairs({'BoundActionAdded','BoundActionChanged','BoundActionRemoved'}) do connect(cas,ev,function() C.actionsDirty=true end,C.connections) end end
         C.initializing=true
         reportProgress("Capture: indexing initial instances",true)
-        task.spawn(function() C.workerRunning=true; safe("CaptureWorker",function() local last={}; last.Progress=now(); while C.active and not C.stopping do local t=now(); safe('Tracks',function() sampleTracks(t) end)
-            local guiStep=budget(); for _,o in ipairs(listKeys(C.dirtyGuis)) do guiStep(); local st=C.live[o]; if st and st.dirty and t>=(st.nextGui or 0) then safe('Gui',function() local done=t-st.lastGuiChange>0.15; gui(o,st,done and 'Final' or 'Intermediate'); st.dirty=not done; st.nextGui=t+0.12; if done then C.dirtyGuis[o]=nil end end) end end
+        task.spawn(function() C.workerRunning=true; safe("CaptureWorker",function() local last={}; last.Progress=now(); while C.active and not C.stopping do local t=now(); if C.policy.Playback then safe('Tracks',function() sampleTracks(t) end) end
+            if C.policy.Gui then local guiStep=budget(); for _,o in ipairs(listKeys(C.dirtyGuis)) do guiStep(); local st=C.live[o]; if st and st.dirty and t>=(st.nextGui or 0) then safe('Gui',function() local done=t-st.lastGuiChange>0.15; gui(o,st,done and 'Final' or 'Intermediate'); st.dirty=not done; st.nextGui=t+0.12; if done then C.dirtyGuis[o]=nil end end) end end end
             local function periodic(name,interval,fn) if t-(last[name] or -interval)>=interval then last[name]=t; safe(name,fn) end end
-            periodic('Animators',0.5,function() for animator in pairs(C.animators) do local ok,ts=pcall(function() return animator:GetPlayingAnimationTracks() end); if ok then for _,t in ipairs(ts) do if not C.tracks[t] then beginTrack(t,animator,true) end end end end end); periodic('Inputs',C.actionsDirty and 0.25 or 1,function() C.actionsDirty=false; actions() end); periodic('Physics',3,assemblies); periodic('Rig',0.2,rigMotion); periodic('Terrain',0.75,terrain); periodic('Availability',1.5,availability)
-            periodic('Audio',0.8,function() local step=budget(); for _,o in ipairs(listKeys(C.audioObjects)) do step(); if C.audioObjects[o] then audio(o,'Sample') end end end)
-            periodic('ReferenceGraph',0.1,function() local cursor=C.graphCursor; if cursor and not C.live[cursor] then cursor=nil end; for _=1,80 do local o=next(C.live,cursor); if not o then C.graphCursor=nil; break end; graph(o); cursor=o; C.graphCursor=o end end)
-            periodic('StateGroups',1,flushStates)
+            if C.policy.Animations then periodic('Animators',0.5,function() for animator in pairs(C.animators) do local ok,ts=pcall(function() return animator:GetPlayingAnimationTracks() end); if ok then for _,t in ipairs(ts) do if not C.tracks[t] then beginTrack(t,animator,true) end end end end end) end
+            if C.policy.Inputs then periodic('Inputs',C.actionsDirty and 0.25 or 1,function() C.actionsDirty=false; actions() end) end
+            if not C.initializing then
+                if C.policy.Physics then periodic('Physics',3,assemblies) end
+                if C.policy.Terrain then periodic('Terrain',0.75,terrain) end
+                if C.policy.Assets or C.policy.Animations then periodic('Availability',1.5,availability) end
+            end
+            if C.policy.Rig then periodic('Rig',0.2,rigMotion) end
+            if C.policy.Audio then periodic('Audio',0.8,function() local step=budget(); for _,o in ipairs(listKeys(C.audioObjects)) do step(); if C.audioObjects[o] then audio(o,'Sample') end end end) end
+            if C.policy.References and not C.initializing then periodic('ReferenceGraph',0.1,function() local cursor=C.graphCursor; if cursor and not C.live[cursor] then cursor=nil end; for _=1,80 do local o=next(C.live,cursor); if not o then C.graphCursor=nil; break end; graph(o); cursor=o; C.graphCursor=o end end) end
+            if C.policy.States then periodic('StateGroups',1,flushStates) end
             periodic('Flush',C.pending>=8192 and 0.12 or 0.35,function() pumpWriter(now()) end)
             periodic('Progress',10,function()
                 if not C.initializing then
@@ -9661,35 +9737,45 @@ function F.installCapture39()
             end)
             task.wait(0.05)
         end end); C.workerRunning=false end)
-        local initial=game:GetDescendants(); local step=budget()
+        -- Scan service subtrees once, skipping engine and dumper-owned UI branches.
+        -- No expensive observation is performed for rejected classes.
+        local initial={}; local step=budget()
+        for _,service in ipairs(game:GetChildren()) do
+            if not (CONFIG.SkipEngineInternals and (service.Name=='CoreGui' or service.Name=='CorePackages')) and service~=runtimeCoreGui and service~=selectionGui then
+                initial[#initial+1]=service
+                local ok,children=pcall(service.GetDescendants,service)
+                if ok then for _,o in ipairs(children) do initial[#initial+1]=o end end
+                step()
+            end
+        end
         local total=#initial; local inspected=0; local nextReport=now()+3
         reportProgress(string.format("Indexing: 0/%d (0%%)",total),true)
         for i,o in ipairs(initial) do
             if not C.active then break end
             if o:IsDescendantOf(game) then safe('InitialObservation',function() observe(o,true) end) end
-            inspected=i
+            inspected=i; C.inspected=i
             if now()>=nextReport then
-                reportProgress(string.format("Indexing: %d/%d (%d%%)",i,total,math.floor(i/math.max(1,total)*100)),true)
+                reportProgress(string.format("Indexing: %d/%d (%d%%) | %d matched",i,total,math.floor(i/math.max(1,total)*100),C.matched),true)
                 F.log(string.format("Capture archive: %d segments | %.1f MB | %d queued",C.segmentWrites,C.segmentBytes/1048576,C.pending))
                 nextReport=now()+3
             end
             step()
         end
-        safe('InitialActions',actions)
+        if C.policy.Inputs then safe('InitialActions',actions) end
         C.initializing=false
-        reportProgress(string.format("Initial index: %d/%d inspected",inspected,total),true)
+        reportProgress(string.format("Initial index: %d/%d inspected | %d matched",inspected,total,C.matched),true)
     end
     function C.stop()
         if not C.active then return end
         C.stopping=true
         reportProgress("Capture: final samples",true)
         while C.workerRunning do task.wait() end
-        safe('FinalActions',actions); safe('FinalPhysics',assemblies); safe('FinalRig',rigMotion)
+        if C.policy.Inputs then safe('FinalActions',actions) end; if C.policy.Physics then safe('FinalPhysics',assemblies) end; if C.policy.Rig then safe('FinalRig',rigMotion) end
         for t in pairs(C.tracks) do finishTrack(t,'CaptureEnded') end
         for o in pairs(C.guis) do local st=C.live[o]; if st and st.dirty then safe('GuiFinal',function() gui(o,st,'CaptureEnded') end) end end
         for o in pairs(C.audioObjects) do local st=C.live[o]; if st and st.soundPlaying and st.soundStart and C.sounds[st.soundAsset] then C.sounds[st.soundAsset].ObservedDuration+=now()-st.soundStart end end
-        if #C.terrainFiles==0 then safe('TerrainFinal',terrain) end; local terrainBudget=math.min(#C.terrainQueue,27); for _=1,terrainBudget do safe('TerrainFinal',terrain) end
-        flushStates(); safe('AvailabilityFinal',function() availability(true) end)
+        if C.policy.Terrain then if #C.terrainFiles==0 then safe('TerrainFinal',terrain) end; local terrainBudget=math.min(#C.terrainQueue,27); for _=1,terrainBudget do safe('TerrainFinal',terrain) end end
+        if C.policy.States then flushStates() end; if C.policy.Assets or C.policy.Animations then safe('AvailabilityFinal',function() availability(true) end) end
         C.active=false; disconnect(C.connections); for _,st in pairs(C.live) do disconnect(st.connections) end
         for t in pairs(F.V38.TrackMarkerNames or {}) do F.V38.releaseObserver(t) end
         for _,item in pairs(F.V38.MarkerLookupCache or {}) do if item.Status=='Pending' or item.Status=='Loading' then item.Status='NotCompletedBeforeCaptureEnd' end end
@@ -9709,16 +9795,16 @@ function F.installCapture39()
         end
         if writtenFiles then for _,b in pairs(C.buffers) do for _,seg in ipairs(b.Parts) do writtenFiles[#writtenFiles+1]={File=seg.File,Success=true,Required=false,Records=seg.Count} end end; for _,chunk in ipairs(C.terrainFiles) do writtenFiles[#writtenFiles+1]={File=chunk.File,Success=chunk.Written,Required=false} end end
         local function catdoc(map,cat) local d=document(cat); d.Assets=map; d.UniqueAssets=count(map); return d end
-        local animationDoc=catdoc(C.animations,'animations'); animationDoc.MarkerLookups=F.V38.MarkerLookupCache or {}; write('animation_catalogue.json',animationDoc); write('animation_playback_analysis.json',document('playback'))
-        local worldDoc=document('streamed'); worldDoc.SnapshotStorage='transient_instances.json'; worldDoc.SnapshotReferenceSchema='SnapshotRef.Record is the 1-based record number across transient segments and remaining records; segment FirstRecord and Count locate it.'; write('streamed_instances.json',worldDoc); write('transient_instances.json',document('transient')); write('input_actions.json',document('inputs'))
-        local au=document('audio'); au.Nodes=C.audio; au.Wires={}; for _,node in pairs(C.audio) do if node.Instance.ClassName=='Wire' then au.Wires[#au.Wires+1]={Wire=node.Instance,Source=node.Properties.SourceInstance,Target=node.Properties.TargetInstance,SourcePin=node.Properties.SourceName,TargetPin=node.Properties.TargetName,Connected=node.Properties.Connected} end end; write('audio_graph.json',au); write('sound_catalogue.json',catdoc(C.sounds,'audio')); write('physics_assemblies.json',document('physics'))
-        local guiDoc=document('gui'); write('runtime_gui.json',{DumpId=currentDumpId,Enabled=CONFIG.RuntimeTraceGui,Active=false,Frozen=runtimeHookState.Frozen,RollingWindow=true,WindowSeconds=CONFIG.RuntimeRingWindowSeconds,Total=#guiCapture.Records,Changes=guiCapture.Records,Differential=guiDoc})
-        write('observed_state_transitions.json',{DumpId=currentDumpId,Observations=document('states'),Groups=document('state_groups')}); write('rig_motion.json',document('rig'))
-        local incoming={}; for src,links in pairs(C.graph) do for property,target in pairs(links) do local s=tostring(target); incoming[s]=incoming[s] or {}; incoming[s][#incoming[s]+1]={Source=src,Property=property} end end
-        local gd=document('references'); local outgoing={}; for src,links in pairs(C.graph) do outgoing[tostring(src)]=links end; gd.Outgoing=outgoing; gd.Incoming=incoming; gd.RemovedInstanceIds=C.removedIds; write('instance_reference_graph.json',gd)
-        local av=document('availability'); av.Latest=C.assetStatus; av.OtherContent=C.otherAssets; av.Caveat='Fetch status is not a permission diagnosis; no forced loads'; write('asset_availability.json',av)
-        write('terrain/index.json',{DumpId=currentDumpId,Chunks=C.terrainFiles,Pending=#C.terrainQueue,Scope='Naturally visited client regions only',Errors=C.errors})
-        write('capture_coverage.json',{DumpId=currentDumpId,Errors=C.errors,ErrorSamples=C.errorSamples,ClientVisibleOnly=true,SegmentDirectory='capture_segments',MarkerLookup=F.V38.MarkerLookupCache,Performance={PeakPending=C.peakPending,Pending=C.pending,SegmentWrites=C.segmentWrites,SegmentBytes=C.segmentBytes,ScanBudgetSeconds=0.0015,PhysicsIntervalSeconds=3,SharedLifecycleSnapshots=true}})
+        if C.policy.Animations then local animationDoc=catdoc(C.animations,'animations'); animationDoc.MarkerLookups=F.V38.MarkerLookupCache or {}; write('animation_catalogue.json',animationDoc); write('animation_playback_analysis.json',document('playback')) end
+        if C.policy.Streaming then local worldDoc=document('streamed'); worldDoc.SnapshotStorage='transient_instances.json'; worldDoc.SnapshotReferenceSchema='SnapshotRef.Record is the 1-based record number across transient segments and remaining records; segment FirstRecord and Count locate it.'; write('streamed_instances.json',worldDoc) end; if C.policy.Transient then write('transient_instances.json',document('transient')) end; if C.policy.Inputs then write('input_actions.json',document('inputs')) end
+        if C.policy.Audio then local au=document('audio'); au.Nodes=C.audio; au.Wires={}; for _,node in pairs(C.audio) do if node.Instance.ClassName=='Wire' then au.Wires[#au.Wires+1]={Wire=node.Instance,Source=node.Properties.SourceInstance,Target=node.Properties.TargetInstance,SourcePin=node.Properties.SourceName,TargetPin=node.Properties.TargetName,Connected=node.Properties.Connected} end end; write('audio_graph.json',au); write('sound_catalogue.json',catdoc(C.sounds,'audio')) end; if C.policy.Physics then write('physics_assemblies.json',document('physics')) end
+        if C.policy.Gui then local guiDoc=document('gui'); write('runtime_gui.json',{DumpId=currentDumpId,Enabled=C.policy.Gui,Active=false,Frozen=runtimeHookState.Frozen,RollingWindow=true,WindowSeconds=CONFIG.RuntimeRingWindowSeconds,Total=#guiCapture.Records,Changes=guiCapture.Records,Differential=guiDoc}) end
+        if C.policy.States then write('observed_state_transitions.json',{DumpId=currentDumpId,Observations=document('states'),Groups=document('state_groups')}) end; if C.policy.Rig then write('rig_motion.json',document('rig')) end
+        if C.policy.References then local incoming={}; for src,links in pairs(C.graph) do for property,target in pairs(links) do local s=tostring(target); incoming[s]=incoming[s] or {}; incoming[s][#incoming[s]+1]={Source=src,Property=property} end end
+        local gd=document('references'); local outgoing={}; for src,links in pairs(C.graph) do outgoing[tostring(src)]=links end; gd.Outgoing=outgoing; gd.Incoming=incoming; gd.RemovedInstanceIds=C.removedIds; write('instance_reference_graph.json',gd) end
+        if C.policy.Assets or C.policy.Animations then local av=document('availability'); av.Latest=C.assetStatus; av.OtherContent=C.otherAssets; av.Caveat='Fetch status is not a permission diagnosis; no forced loads'; write('asset_availability.json',av) end
+        if C.policy.Terrain then write('terrain/index.json',{DumpId=currentDumpId,Chunks=C.terrainFiles,Pending=#C.terrainQueue,Scope='Naturally visited client regions only',Errors=C.errors}) end
+        write('capture_coverage.json',{DumpId=currentDumpId,Errors=C.errors,ErrorSamples=C.errorSamples,ClientVisibleOnly=true,SelectionPolicy=C.policy,InitialInspected=C.inspected,MatchedObservations=C.matched,SegmentDirectory='capture_segments',MarkerLookup=F.V38.MarkerLookupCache,Performance={PeakPending=C.peakPending,Pending=C.pending,SegmentWrites=C.segmentWrites,SegmentBytes=C.segmentBytes,ScanBudgetSeconds=frameBudget(),MinScanBudgetSeconds=0.0015,MaxScanBudgetSeconds=0.007,SmoothedFrameSeconds=C.frameSeconds,PhysicsIntervalSeconds=3,SharedLifecycleSnapshots=true}})
         write('instances.json',F.buildInstanceIndex())
     end
 end
