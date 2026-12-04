@@ -29,7 +29,7 @@ local selectionCaptureFinished
 local selectedSnapshotNodes
 local dumpRunning = false
 local SCHEMA_NAME = "Averyn.GameStructureDump"
-local SCHEMA_VERSION = 3.9
+local SCHEMA_VERSION = 4.0
 
 local META_FILE = OUTPUT_FOLDER .. "/meta.json"
 local TREE_FILE = OUTPUT_FOLDER .. "/structure.txt"
@@ -91,6 +91,17 @@ local MAX_SERIALIZE_DEPTH = 32
 
 local CONFIG = {
     RecoveryEnabled = true,
+    CleanupRecoveryOnSuccess = true,
+    CaptureMaxPendingRecords = 12000,
+    CaptureMaxArchivedRecords = 60000,
+    CaptureMaxPendingBytes = 24 * 1024 * 1024,
+    CaptureMaxArchiveBytes = 64 * 1024 * 1024,
+    CaptureMaxRecordBytes = 512 * 1024,
+    CaptureMaxObservers = 12000,
+    CaptureMaxTerrainChunks = 8,
+    CaptureTerrainVoxels = false,
+    CaptureAnimationSampleSeconds = 0.5,
+    CaptureRigSampleSeconds = 1.0,
     RecoveryFlushSeconds = 3,
     RecoverySnapshotBatch = 2500,
     RecoveryRuntimeBatch = 160,
@@ -4690,77 +4701,33 @@ function F.primeRuntimeObservers()
         return
     end
 
-    local childrenOk, rootChildren = pcall(function()
-        return game:GetChildren()
-    end)
-    if not childrenOk then
-        F.recordWarning("RuntimePrime", nil, rootChildren)
-        return
-    end
-
-    local stack = {}
-    for index = #rootChildren, 1, -1 do
-        stack[#stack + 1] = rootChildren[index]
-    end
-    rootChildren = nil
-
+    local candidates = F.Capture39 and F.Capture39.runtimeCandidates or {}
     local processed = 0
-    local nextReport = os.clock() + 3
-    F.log("Runtime observers: preparing")
-    local yieldEvery = math.max(25, tonumber(CONFIG.RuntimePrimeYieldEvery) or 150)
-
-    while #stack > 0 and runtimeTraceActive do
-        local object = stack[#stack]
-        stack[#stack] = nil
-
-        if object then
-            local className = F.safeClassName(object)
-            local name = F.safeName(object)
-            local path = F.safeFullName(object)
-
-            if className == "RemoteEvent" or className == "UnreliableRemoteEvent" then
-                F.watchRuntimeRemote(object, instanceIds[object], name, className, path)
+    local slice = os.clock()
+    for _, object in ipairs(candidates) do
+        if not runtimeTraceActive or os.clock() >= (F.Capture39.deadline or math.huge) then break end
+        if object.Parent then
+            local cl = F.safeClassName(object)
+            local name, path = F.safeName(object), F.safeFullName(object)
+            local oid = instanceIds[object]
+            if cl == "RemoteEvent" or cl == "UnreliableRemoteEvent" then
+                F.watchRuntimeRemote(object, oid, name, cl, path)
             end
-
             if F.shouldPrimeRuntimeAttributes(object) then
-                local attributes = F.getAttributes(object)
-                F.watchRuntimeAttributes(object, instanceIds[object], name,
-                    className, path, attributes)
+                F.watchRuntimeAttributes(object, oid, name, cl, path, F.getAttributes(object))
             end
-
-            if F.safeIsA(object, "ValueBase") then
-                F.watchRuntimeValue(object, instanceIds[object], name, className, path)
-            end
+            if F.safeIsA(object, "ValueBase") then F.watchRuntimeValue(object, oid, name, cl, path) end
             F.watchResearchTool(object)
-            F.watchResearchInteraction(object, className)
+            F.watchResearchInteraction(object, cl)
+            F.watchResearchRemote(object)
             F.watchRuntimeGui(object)
-            F.V38.observeInstance(object, className)
-
-            local descendantsOk, children = pcall(function()
-                return object:GetChildren()
-            end)
-
-            if descendantsOk and type(children) == "table" then
-                for index = #children, 1, -1 do
-                    stack[#stack + 1] = children[index]
-                end
-            elseif not descendantsOk then
-                F.recordWarning("RuntimePrimeGetChildren", object, children)
-            end
+            F.V38.observeInstance(object, cl)
+            for _, tag in ipairs(F.getTags(object)) do F.V38.watchTags(tag) end
         end
-
-        processed = processed + 1
-        if processed % yieldEvery == 0 then
-            if os.clock() >= nextReport then
-                local status = string.format("Runtime observers: %d inspected", processed)
-                F.log(status)
-                if selectionStatus and selectionStatus.Parent then selectionStatus.Text = status end
-                nextReport = os.clock() + 3
-            end
-            task.wait()
-        end
+        processed += 1
+        if os.clock() - slice >= 0.006 then task.wait(); slice = os.clock() end
     end
-    F.log(string.format("Runtime observers ready: %d inspected", processed))
+    F.Capture39.legacyPrimed = processed
 end
 
 function F.startRuntimeTrace()
@@ -4770,6 +4737,7 @@ function F.startRuntimeTrace()
 
     runtimeTraceActive = true
     F.V38.startRuntime()
+    if not runtimeTraceActive or (F.Capture39.deadline and os.clock()>=F.Capture39.deadline) then return end
     runtimeHookState.Frozen = false
     runtimeHookState.Active = true
     runtimeHookState.LastFlushAt = os.clock()
@@ -4897,7 +4865,7 @@ function F.startRuntimeTrace()
             F.recordWarning("RuntimeVisualRemoval", nil, removingConnection)
         end
         task.spawn(function()
-            local sampleDelay = math.max(0.25, tonumber(CONFIG.VisualAnimatorSampleInterval) or 0.6)
+            local sampleDelay = math.max(2, tonumber(CONFIG.VisualAnimatorSampleInterval) or 2)
             while runtimeTraceActive do
                 for animator in pairs(visualAnimatorInstances) do
                     if not runtimeTraceActive then break end
@@ -4910,9 +4878,8 @@ function F.startRuntimeTrace()
         end)
     end
 
-    if CONFIG.RuntimePrimeBeforeSnapshot then
-        F.primeRuntimeObservers()
-    end
+    -- The snapshot has already finished. Registration is bounded by the live deadline.
+    task.spawn(F.primeRuntimeObservers)
 
     if LocalPlayer then
         if SELECTION.InteractionResearch then
@@ -5236,6 +5203,9 @@ dumpNode = function(object, parentId, context)
         metaRecord.IsValueBase = F.classIsA(object, className, "ValueBase")
     end
     if SELECTION.Visuals then F.V38.trackAssets(object, properties, "Snapshot") end
+    if F.Capture39 and F.Capture39.registerBaseline then
+        F.Capture39.registerBaseline(object, id, className, properties, attributes)
+    end
 
     if SELECTION.Structure and #tags > 0 then
         for _, tag in ipairs(tags) do tagCounts[tag] = (tagCounts[tag] or 0) + 1 end
@@ -6289,7 +6259,7 @@ function F.avatarGetDescription(humanoid, character)
 end
 
 function F.avatarCapturePlayer(player, reason, force)
-    if not F.avatarInspection.Active then return end
+    if not F.avatarInspection.Active or (F.Capture39 and F.Capture39.deadline and os.clock()>=F.Capture39.deadline) then return end
     local ok, err = pcall(function()
         local character = player.Character
         local record = {
@@ -6541,10 +6511,8 @@ end
 
 function F.finishAvatarInspection()
     if not F.avatarInspection.Active then return end
-    for _, player in ipairs(Players:GetPlayers()) do
-        F.avatarCapturePlayer(player, "Final", false)
-    end
     F.avatarInspection.Active = false
+    -- Preserve the last observed snapshot rather than sampling after the runtime deadline.
     for _, connection in ipairs(F.avatarInspection.Connections) do
         pcall(function() connection:Disconnect() end)
     end
@@ -6553,7 +6521,7 @@ function F.finishAvatarInspection()
 end
 
 F.V38 = {
-    SchemaVersion = 3.9,
+    SchemaVersion = 4.0,
     Events = {}, EventOmitted = 0, Connections = {},
     Observed = setmetatable({}, { __mode = "k" }), ObservedCount = 0,
     TagWatch = {}, TagEventCount = 0,
@@ -6581,7 +6549,7 @@ function F.V38.digest(value)
 end
 
 function F.V38.addEvent(kind, object, details)
-    if not runtimeTraceActive then return end
+    if not runtimeTraceActive or (F.Capture39 and F.Capture39.deadline and os.clock()>=F.Capture39.deadline) then return end
     local r = F.V38
     local row = {
         Time = os.clock() - runtimeStartedAt, Kind = kind,
@@ -6600,7 +6568,7 @@ function F.V38.addEvent(kind, object, details)
         if #r.RecentEffects > 150 then table.remove(r.RecentEffects, 1) end
         F.V38.trackEffectCorrelation(row)
     end
-    if journalRecord then journalRecord("Runtime", { Kind = "V38:" .. kind, Data = row }) end
+    -- Capture archive already stores V38 records; do not duplicate them in recovery.
 end
 
 function F.V38.connect(signal, callback, owner)
@@ -7905,7 +7873,15 @@ end
 journalRecord = function(stream, entry)
     if not recoveryState.Folder then return end
     local bufferEntries = recoveryState.Buffers[stream]
-    if bufferEntries then bufferEntries[#bufferEntries + 1] = entry end
+    if bufferEntries then
+        local cap=stream=="Snapshot" and 10000 or 4000
+        if #bufferEntries>=cap then
+            recoveryState.Dropped=recoveryState.Dropped or {}
+            recoveryState.Dropped[stream]=(recoveryState.Dropped[stream] or 0)+1
+            return
+        end
+        bufferEntries[#bufferEntries + 1] = entry
+    end
 end
 
 writeDiagnostics = function(status, extra)
@@ -7934,7 +7910,7 @@ writeDiagnostics = function(status, extra)
             LocalDecompiled = clientDecompileStats.Succeeded,
             ModuleDecompiled = moduleDecompileStats.Succeeded },
         Recovery = { Folder = recoveryState.Folder, Sequences = recoveryState.Sequences,
-            SavedRecords = recoveryState.Saved, FailedWrites = recoveryState.FailedWrites,
+            SavedRecords = recoveryState.Saved, DroppedRecords = recoveryState.Dropped, FailedWrites = recoveryState.FailedWrites,
             LastWriteFailure = recoveryState.LastFailure },
         Details = extra
     }
@@ -9007,7 +8983,7 @@ function F.makeRuntimeEventDocument(records, category)
         Category = category,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #records,
         DroppedDueToCategoryCap = category
             and runtimeEventCategoryDropped[category]
@@ -9041,7 +9017,7 @@ flushRuntimeTrace = function()
         FreezeInfo = runtimeHookState.FreezeInfo,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #runtimeValueRecords,
         Changes = runtimeValueRecords
     }
@@ -9054,7 +9030,7 @@ flushRuntimeTrace = function()
         FreezeInfo = runtimeHookState.FreezeInfo,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #runtimeAttributeRecords,
         Changes = runtimeAttributeRecords
     }
@@ -9068,7 +9044,7 @@ flushRuntimeTrace = function()
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
         SampleInterval = CONFIG.RuntimeCharacterSampleInterval,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #runtimeCharacterRecords,
         Records = runtimeCharacterRecords
     }
@@ -9080,7 +9056,7 @@ flushRuntimeTrace = function()
         Frozen = runtimeHookState.Frozen,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #runtimeLogRecords,
         Records = runtimeLogRecords
     }
@@ -9093,7 +9069,7 @@ flushRuntimeTrace = function()
         FreezeInfo = runtimeHookState.FreezeInfo,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #runtimeTimelineRecords,
         Timeline = runtimeTimelineRecords
     }
@@ -9113,7 +9089,7 @@ flushRuntimeTrace = function()
         FreezeInfo = runtimeHookState.FreezeInfo,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #runtimeHookState.HookRecords,
         Records = runtimeHookState.HookRecords
     }
@@ -9126,7 +9102,7 @@ flushRuntimeTrace = function()
         FreezeInfo = runtimeHookState.FreezeInfo,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Baseline = runtimeHookState.HookIntegrityBaseline,
         LastSnapshot = runtimeHookState.HookIntegrityLast,
         Total = #runtimeHookState.HookIntegrityRecords,
@@ -9201,37 +9177,42 @@ function F.stopRuntimeTrace()
 end
 
 function F.finishRuntimeTraceAfterSnapshot()
-    if not CONFIG.RuntimeTrace then
-        return
-    end
-
-    flushRuntimeTrace()
-
+    local C = F.Capture39
+    if not CONFIG.RuntimeTrace and not SELECTION.AvatarInspection then return end
     local postSeconds = math.max(0, tonumber(CONFIG.RuntimeTracePostSeconds) or 0)
-    if postSeconds > 0 and not runtimeHookState.Frozen then
-        F.log(string.format("Runtime capture: %gs remaining after snapshot", postSeconds))
-        local waitStarted = os.clock()
-        local nextReportAt = 0
-        while runtimeTraceActive
-            and not runtimeHookState.Frozen
-            and os.clock() - waitStarted < postSeconds
-        do
-            local elapsed = os.clock() - waitStarted
-            if elapsed >= nextReportAt then
-                local remain = math.max(0, math.ceil(postSeconds - elapsed))
-                F.log(string.format("Runtime: %ds left | %d events | %d value changes | %d attribute changes",
-                    remain, #runtimeEventRecords, #runtimeValueRecords, #runtimeAttributeRecords))
-                if selectionStatus and selectionStatus.Parent then
-                    selectionStatus.Text = string.format("Runtime: %ds left (%d events)", remain, #runtimeEventRecords)
-                end
-                nextReportAt = elapsed + 10
+    C.prepareCandidates()
+    runtimeStartedAt = os.clock()
+    C.deadline = runtimeStartedAt + postSeconds
+    F.log(string.format("Runtime capture: %gs after static snapshot", postSeconds))
+    if postSeconds > 0 then
+        -- Stop acquisition at the configured deadline, independently of archive draining.
+        task.delay(postSeconds, function()
+            runtimeTraceActive = false
+            runtimeHookState.Active = false
+            C.stopping = true
+        end)
+        C.start()
+        if CONFIG.RuntimeTrace and os.clock() < C.deadline then F.startRuntimeTrace() end
+        if SELECTION.AvatarInspection and os.clock() < C.deadline then F.startAvatarInspection() end
+        local nextReport = 0
+        while os.clock() < C.deadline and not runtimeHookState.Frozen do
+            local elapsed = os.clock() - runtimeStartedAt
+            if elapsed >= nextReport then
+                local remaining = math.max(0, math.ceil(C.deadline - os.clock()))
+                F.log(string.format("Runtime: %ds left | %d events | %d queued", remaining, #runtimeEventRecords, C.pending or 0))
+                if selectionStatus and selectionStatus.Parent then selectionStatus.Text = string.format("Runtime: %ds left", remaining) end
+                nextReport = elapsed + 3
             end
-            task.wait(0.1)
+            task.wait(math.min(0.1, math.max(0, C.deadline - os.clock())))
         end
     end
-
-    F.stopRuntimeTrace()
-    F.Capture39.stop()
+    C.captureElapsed = math.min(postSeconds, math.max(0, os.clock() - runtimeStartedAt))
+    C.stopping = true
+    runtimeTraceActive = false
+    runtimeHookState.Active = false
+    if SELECTION.AvatarInspection then F.finishAvatarInspection() end
+    if CONFIG.RuntimeTrace then F.stopRuntimeTrace() end
+    C.stop()
 
     if runtimeHookState.Frozen then
         print(
@@ -9338,7 +9319,8 @@ local activeRegistryToken
 F.Capture39 = {}
 function F.installCapture39()
     local C = F.Capture39
-    local function now() return os.clock() - runtimeStartedAt end
+    local function now() return C.deadline and math.max(0, math.min(os.clock(), C.deadline) - runtimeStartedAt) or 0 end
+    local function capturing() return C.active and not C.stopping and os.clock() < (C.deadline or 0) end
     local invalidReads={}
     local function read(o,k)
         if not o then return nil end
@@ -9369,10 +9351,10 @@ function F.installCapture39()
         local structure=selection.Structure==true
         local visuals=selection.Visuals==true
         local players=selection.PlayersTools==true or selection.AvatarInspection==true
-        local runtime=selection.Runtime==true
+        local runtime=CONFIG.RuntimeTrace==true
         local gui=selection.GUI==true
         local values=selection.Values==true
-        return {Structure=structure, Streaming=structure, References=structure, Physics=structure, Terrain=structure,
+        return {Structure=structure, Streaming=structure, References=structure, Physics=structure, Terrain=structure and CONFIG.CaptureTerrainVoxels,
             Animations=visuals or players or runtime, Playback=visuals or players or runtime,
             Rig=players, Audio=visuals, Assets=visuals, Gui=gui, States=values,
             Inputs=runtime, Runtime=runtime, Transient=structure or runtime,
@@ -9388,21 +9370,21 @@ function F.installCapture39()
         local anim=p.Animations and (cl=='Animation' or cl=='Animator' or cl=='Humanoid' or cl=='HumanoidDescription')
         local audio=p.Audio and (cl=='Sound' or cl=='Wire' or cl=='SoundGroup' or cl:match('^Audio')~=nil or o:IsA('SoundEffect'))
         local gui=p.Gui and (F.GUI_CLASSES[cl] or o:IsA('UIComponent'))
-        local assets=p.Assets and F.V38.AssetFields[cl]~=nil
-        local part=p.Physics and o:IsA('BasePart')
-        local constraint=p.Physics and (o:IsA('Constraint') or o:IsA('JointInstance') or cl=='WeldConstraint')
+        local assets=p.Assets and F.V38.AssetFields[cl]~=nil and (not initial or not o:IsA('BasePart') or read(o,'Anchored')==false)
+        local part=p.Physics and o:IsA('BasePart') and (not initial or read(o,'Anchored')==false)
+        local constraint=p.Physics and (o:IsA('Constraint') or o:IsA('JointInstance') or cl=='WeldConstraint') and (not initial or cl~='WeldConstraint')
         local joint=p.Rig and (cl=='Motor6D' or cl=='Bone')
         local input=p.Inputs and (cl=='InputContext' or cl=='InputAction' or cl=='InputBinding')
         local states=false
         if p.States then
-            states=o:IsA('ValueBase') or cl=='Tool' or cl=='ScreenGui' or cl=='Player' or cl=='Humanoid' or cl=='Model'
+            states=o:IsA('ValueBase') or cl=='Tool' or cl=='ScreenGui' or cl=='Player' or cl=='Humanoid'
             if not states then local ok,attrs=pcall(o.GetAttributes,o); states=ok and next(attrs)~=nil end
         end
         local player=p.Players and (cl=='Player' or cl=='Tool' or cl=='Backpack' or cl=='Accessory')
         local script=p.Scripts and SCRIPT_BUCKETS[cl]~=nil
         local remote=p.Remotes and REMOTE_BUCKETS[cl]~=nil
         local relevant=anim or audio or gui or assets or part or constraint or joint or input or states or player or script or remote
-        local life=p.Structure or (p.Runtime and (relevant or (not initial and p.RuntimeOnly)))
+        local life=(not initial and p.Transient) or (initial and relevant and p.Transient)
         if not (life or anim or audio or gui or assets or part or constraint or joint or input or states) then return nil end
         return {Class=cl, Animation=anim, Audio=audio, Gui=gui, Assets=assets, Part=part, Constraint=constraint, Joint=joint, Input=input, State=states, Lifecycle=life}
     end
@@ -9423,58 +9405,94 @@ function F.installCapture39()
     end
     local function norm(v) if v==nil then return nil end; local s=tostring(v); local n=s:match('^rbxassetid://(%d+)$') or s:match('[?&]id=(%d+)') or s:match('^%s*(%d+)%s*$'); if n and tonumber(n)>0 then return n end end
     local function count(t) local n=0; for _ in pairs(t) do n+=1 end; return n end
+    local function estimatedBytes(value,remaining,depth,seen)
+        local kind=type(value)
+        if kind=='string' then return #value*2+2 end
+        if kind~='table' then return 24 end
+        if depth>24 or seen[value] then return remaining+1 end
+        seen[value]=true
+        local size=2
+        for k,v in pairs(value) do
+            size+=estimatedBytes(k,remaining-size,depth+1,seen)+estimatedBytes(v,remaining-size,depth+1,seen)+3
+            if size>remaining then break end
+        end
+        seen[value]=nil
+        return size
+    end
     local function emit(category,row)
+        if not capturing() and not C.finalizing then return nil end
+        if C.pending >= CONFIG.CaptureMaxPendingRecords or C.accepted >= CONFIG.CaptureMaxArchivedRecords then
+            C.dropped[category]=(C.dropped[category] or 0)+1
+            return nil
+        end
+        local size=estimatedBytes(row,CONFIG.CaptureMaxRecordBytes,0,{})
+        if size>CONFIG.CaptureMaxRecordBytes or C.pendingBytes+size>CONFIG.CaptureMaxPendingBytes or C.acceptedBytes+size>CONFIG.CaptureMaxArchiveBytes then
+            C.dropped[category]=(C.dropped[category] or 0)+1
+            return nil
+        end
         local b=C.buffers[category]
-        if not b then b={Rows={},Head=1,Tail=0,Parts={},Total=0,Failed=0,FirstPending=now()}; C.buffers[category]=b; C.categories[#C.categories+1]=category end
+        if not b then b={Rows={},Sizes={},Head=1,Tail=0,Parts={},Total=0,Failed=0,FirstPending=now()}; C.buffers[category]=b; C.categories[#C.categories+1]=category end
         if b.Head>b.Tail then b.FirstPending=now() end
-        row.Time=row.Time or now(); b.Total+=1; b.Tail+=1; b.Rows[b.Tail]=row; C.pending+=1
+        row.Time=row.Time or now(); b.Total+=1; b.Tail+=1; b.Rows[b.Tail]=row; C.pending+=1; C.accepted+=1
+        b.Sizes[b.Tail]=size; C.pendingBytes+=size; C.acceptedBytes+=size
+        C.peakPendingBytes=math.max(C.peakPendingBytes,C.pendingBytes)
         C.peakPending=math.max(C.peakPending,C.pending)
         return b.Total
     end
     local function pending(b) return b.Tail-b.Head+1 end
-    local function chunkSize(category) return (category=='references' or category=='states' or category=='availability') and 1024 or 384 end
+    local function chunkSize(category) return (category=='references' or category=='states' or category=='availability') and 2048 or 1024 end
     function C.flush(category)
         local b=C.buffers[category]; if not b or pending(b)==0 or b.Writing then return false end
         b.Writing=true
-        local n=math.min(pending(b),chunkSize(category)); local batch={}
-        for i=1,n do batch[i]=b.Rows[b.Head+i-1] end
+        local n=math.min(pending(b),chunkSize(category)); local batch={}; local batchBytes=0
+        for i=1,n do
+            local index=b.Head+i-1; local size=b.Sizes[index] or 0
+            if i>1 and batchBytes+size>2*1024*1024 then break end
+            batch[i]=b.Rows[index]; batchBytes+=size
+        end
+        n=#batch
         local name='capture_segments/'..category..'_'..string.format('%06d',#b.Parts+1)..'.json'
         local called,ok,bytes=pcall(F.writeJSONDocument,OUTPUT_FOLDER..'/'..name,{DumpId=currentDumpId,Records=batch},name,nil,false,true)
         if called and ok then
             b.Parts[#b.Parts+1]={File=name,Count=n,FirstRecord=b.Total-pending(b)+1,Bytes=bytes}
-            for i=b.Head,b.Head+n-1 do b.Rows[i]=nil end
+            for i=b.Head,b.Head+n-1 do b.Rows[i]=nil; b.Sizes[i]=nil end
+            C.pendingBytes=math.max(0,C.pendingBytes-batchBytes)
             b.Head+=n; C.pending-=n; C.segmentWrites+=1; C.segmentBytes+=(bytes or 0)
-            if b.Head>b.Tail then b.Rows={}; b.Head=1; b.Tail=0 end
+            if b.Head>b.Tail then b.Rows={}; b.Sizes={}; b.Head=1; b.Tail=0 end
         else b.Failed+=1; b.RetryAt=now()+3 end
         b.Writing=false
         return called and ok
     end
     local function pumpWriter(t)
         if #C.categories==0 then return end
-        for _=1,#C.categories do
+        local startedWrite=os.clock()
+        local maxBatches=(C.pending>=6000 or C.pendingBytes>=12*1024*1024) and 8 or 3
+        local written=0
+        for _=1,#C.categories*maxBatches do
             C.writerCursor=C.writerCursor%#C.categories+1
             local category=C.categories[C.writerCursor]; local b=C.buffers[category]
-            if pending(b)>0 and t>=(b.RetryAt or 0) and (pending(b)>=chunkSize(category) or t-b.FirstPending>=8 or C.pending>=8192) then
-                C.flush(category); return
+            if pending(b)>0 and t>=(b.RetryAt or 0) and (pending(b)>=chunkSize(category) or t-b.FirstPending>=3 or C.pending>=4000 or C.pendingBytes>=8*1024*1024) then
+                if C.flush(category) then written+=1 end
             end
+            if written>=maxBatches or os.clock()-startedWrite>=0.012 then break end
         end
     end
     C.emit=emit
     local function document(category)
         local b=C.buffers[category]; local rows={}
-        if not b then return {DumpId=currentDumpId,Total=0,Segments={},Records=rows,FailedSegmentWrites=0} end
+        if not b then return {DumpId=currentDumpId,Total=0,Segments={},Records=rows,FailedSegmentWrites=0,Dropped=C.dropped[category] or 0} end
         for i=b.Head,b.Tail do rows[#rows+1]=b.Rows[i] end
-        return {DumpId=currentDumpId,Total=b.Total,Segments=b.Parts,Records=rows,FailedSegmentWrites=b.Failed}
+        return {DumpId=currentDumpId,Total=b.Total,Segments=b.Parts,Records=rows,FailedSegmentWrites=b.Failed,Dropped=C.dropped[category] or 0}
     end
     C.document=document
     local function connect(o,event,fn,list)
         local s=read(o,event); if typeof(s)~='RBXScriptSignal' then return end
-        local ok,c=pcall(function() return s:Connect(function(...) if C.active then local good,err=pcall(fn,...); if not good then C.errors[event]=(C.errors[event] or 0)+1 end end end) end)
+        local ok,c=pcall(function() return s:Connect(function(...) if capturing() then local good,err=pcall(fn,...); if not good then C.errors[event]=(C.errors[event] or 0)+1 end end end) end)
         if ok then list[#list+1]=c end
     end
     local function changed(o,k,fn,list)
         local ok,s=pcall(function() return o:GetPropertyChangedSignal(k) end)
-        if ok then local yes,c=pcall(function() return s:Connect(function() if C.active then local good=pcall(fn); if not good then C.errors[k]=(C.errors[k] or 0)+1 end end end) end); if yes then list[#list+1]=c end end
+        if ok then local yes,c=pcall(function() return s:Connect(function() if capturing() then local good=pcall(fn); if not good then C.errors[k]=(C.errors[k] or 0)+1 end end end) end); if yes then list[#list+1]=c end end
     end
     local function disconnect(list) for _,c in ipairs(list or {}) do pcall(function() c:Disconnect() end) end end
     local function context(o)
@@ -9532,9 +9550,9 @@ function F.installCapture39()
     local refs={'Value','Part0','Part1','Attachment0','Attachment1','Adornee','PrimaryPart','CameraSubject','CurrentCamera','SoundGroup','SourceInstance','TargetInstance','RootPart','AssemblyRootPart','Target','Reference','Object','NextSelectionUp','NextSelectionDown','NextSelectionLeft','NextSelectionRight','SelectionImageObject','SelectionGroup','PlayerToHideFrom','Character','RespawnLocation','Team','LocalizationTable','RootLocalizationTable','LinkedSource','ChainRoot','EndEffector','Pole','Origin','Destination','InputContext','InputAction','Constraint','TargetInstance','Source','TargetAttachment','SourceAttachment','LineAttachment0','LineAttachment1','WeldConstraint','RelativeTo','Attachment','BasePart','Parent'}
     local function graph(o)
         local oid=id(o); local links={}
-        for _,p in ipairs(refs) do local v=read(o,p); if typeof(v)=='Instance' then links[p]=id(v) end end
-        local st=C.live[o]; if st and st.propertyNames then for p in pairs(st.propertyNames) do local v=read(o,p); if typeof(v)=='Instance' then links[p]=id(v) end end end
-        if not equal(C.graph[oid],links) then C.graph[oid]=links; emit('references',{Id=oid,Outgoing=links}) end
+        for _,p in ipairs(refs) do if p~='Parent' then local v=read(o,p); if typeof(v)=='Instance' then links[p]=id(v) end end end
+        local st=C.live[o]; if st and st.propertyNames then for p in pairs(st.propertyNames) do if p~='Parent' then local v=read(o,p); if typeof(v)=='Instance' then links[p]=id(v) end end end end
+        if not equal(C.graph[oid] or {},links) then C.graph[oid]=next(links) and links or nil; emit('references',{Id=oid,Outgoing=links}) end
     end
     local function snapshot(o)
         local cl=F.safeClassName(o); local p=read(o,'Parent'); local oid=id(o); local pr=ref(p); F.updateInstanceMeta(o,oid,pr and pr.Id,F.safeName(o),cl,F.safeFullName(o))
@@ -9543,13 +9561,13 @@ function F.installCapture39()
     local function lifecycle(st,event,row,worldEvent,extra)
         local record=extra or {}; record.Event=event; record.Snapshot=row
         local serial=emit('transient',record)
-        if worldEvent then
+        if worldEvent and serial then
             emit('streamed',{Event=worldEvent,SnapshotRef={Category='transient',Record=serial},Id=row.Id,ParentId=row.ParentId,ClassName=row.ClassName,Name=row.Name,Path=row.Path,FirstSeen=st.first})
         end
     end
     local function audio(o,phase)
-        local p=props(o,audioKeys); local oid=id(o); local old=C.audio[tostring(oid)]; 
-        if not old or not equal(old.Properties,p) then C.audio[tostring(oid)]={Instance=ref(o),Properties=p,Time=now()}; emit('audio',{Id=oid,Phase=phase,Properties=p}) end
+        local p=props(o,audioKeys); p.TimePosition=nil; local oid=id(o); local old=C.audio[tostring(oid)]; 
+        if not old or not equal(old.Properties,p) then C.audio[tostring(oid)]={Instance=ref(o),Properties=p,Time=now()}; if phase~='Initial' then emit('audio',{Id=oid,Phase=phase,Properties=p}) end end
         local raw=read(o,'SoundId') or read(o,'AssetId') or read(o,'Asset'); if raw then
             local e=catalog(C.sounds,raw,o,'Sound',p); local st=C.live[o]; local playing=read(o,'IsPlaying'); if playing==nil then playing=read(o,'Playing') end
             if st then local n=norm(raw); if st.soundAsset~=n then if st.soundPlaying and st.soundStart and C.sounds[st.soundAsset] then C.sounds[st.soundAsset].ObservedDuration+=now()-st.soundStart end; st.soundPlaying=false; st.soundStart=nil; st.soundAsset=n end
@@ -9562,31 +9580,33 @@ function F.installCapture39()
     local function gui(o,st,phase)
         local p=props(o,guiKeys); local diff={}; for k,v in pairs(p) do if not st.gui or not equal(st.gui[k],v) then diff[k]=v end end
         if st.gui then for k in pairs(st.gui) do if p[k]==nil then diff[k]={IsNil=true} end end end
-        if next(diff) or phase=='Final' or phase=='Removing' or phase=='CaptureEnded' then emit('gui',{Id=id(o),Phase=phase,Transition=st.transition,Changes=diff,FinalState=(phase=='Final' or phase=='Removing' or phase=='CaptureEnded') and p or nil}) end; st.gui=p
+        if phase~='Initial' and next(diff) then emit('gui',{Id=id(o),Phase=phase,Transition=st.transition,Changes=diff,FinalState=(phase=='Final' or phase=='Removing' or phase=='CaptureEnded') and p or nil}) end; st.gui=p
     end
     local function state(o,kind,value)
-        emit('states',{Instance=ref(o),Kind=kind,Value=value})
-        local bucket=C.stateWindow; bucket[#bucket+1]={Time=now(),Id=id(o),Kind=kind,Name=F.safeName(o),Value=value}
+        local serial=emit('states',{Instance=ref(o),Kind=kind,Value=value})
+        if serial then local bucket=C.stateWindow; bucket[#bucket+1]={Time=now(),Id=id(o),Kind=kind,Name=F.safeName(o),Record=serial} end
     end
     local function observe(o,initial)
-        if not C.active or C.live[o] or o==selectionGui or (selectionGui and o:IsDescendantOf(selectionGui)) then return end
+        if not capturing() or C.live[o] or o==selectionGui or (selectionGui and o:IsDescendantOf(selectionGui)) then return end
         if runtimeCoreGui and o:IsDescendantOf(runtimeCoreGui) then return end
         local flags=classify(o,initial); if not flags then return end
         if CONFIG.SkipEngineInternals then local p=o; while p and p.Parent and p.Parent~=game do p=p.Parent end; if p and (p.Name=='CorePackages' or p.Name=='CoreGui') then return end end
-        C.matched+=1
+        if C.observerCount>=CONFIG.CaptureMaxObservers then C.observersOmitted+=1; return end
+        C.matched+=1; C.observerCount+=1
         local st={connections={},first=now(),initial=initial,flags=flags}; C.live[o]=st; C.removedIds[tostring(id(o))]=nil; local cl=flags.Class
         local ok,row=true,nil
-        if flags.Lifecycle then ok,row=pcall(snapshot,o) else
+        if flags.Lifecycle and not initial then ok,row=pcall(snapshot,o) else
             local parent=read(o,'Parent'); row={Id=id(o),ParentId=parent and id(parent),Name=F.safeName(o),ClassName=cl,Path=F.safeFullName(o)}
         end
         if not ok then C.errors.Snapshot=(C.errors.Snapshot or 0)+1; row={Id=id(o),ParentId=read(o,'Parent') and id(o.Parent),Name=F.safeName(o),ClassName=cl,Path=F.safeFullName(o),SnapshotError=tostring(row)} end
-        st.row={Id=row.Id,ParentId=row.ParentId,Name=row.Name,ClassName=row.ClassName,Path=row.Path,PropertiesUnavailableOnRemoval=true}; st.propertyNames={}; for p in pairs(row.Properties or {}) do st.propertyNames[p]=true end; if flags.Assets then F.V38.trackAssets(o,row.Properties,'Capture39') end
+        st.row={Id=row.Id,ParentId=row.ParentId,Name=row.Name,ClassName=row.ClassName,Path=row.Path,PropertiesUnavailableOnRemoval=true}; st.propertyNames={}; for p in pairs(row.Properties or {}) do st.propertyNames[p]=true end; for p in pairs(C.graph[row.Id] or {}) do st.propertyNames[p]=true end; if flags.Assets then F.V38.trackAssets(o,row.Properties,'Capture39') end
         st.world=C.policy.Streaming and o:IsDescendantOf(workspace); local phase=initial and 'Initial' or 'Appeared'
-        if flags.Lifecycle then lifecycle(st,phase,row,st.world and phase or nil) end
-        if C.policy.References then graph(o) end
-        if flags.Lifecycle then changed(o,'Parent',function()
+        if flags.Lifecycle and not initial then lifecycle(st,phase,row,st.world and phase or nil) end
+        if C.policy.References and not initial then graph(o) end
+        if flags.Lifecycle and (flags.Animation or flags.Audio or flags.Gui or flags.State or flags.Constraint or flags.Joint or flags.Input or flags.Assets or flags.Part or REMOTE_BUCKETS[cl] or SCRIPT_BUCKETS[cl]) then changed(o,'Parent',function()
             if not C.live[o] then return end
-            local inWorld=C.policy.Streaming and o:IsDescendantOf(workspace); local current=snapshot(o)
+            local inWorld=C.policy.Streaming and o:IsDescendantOf(workspace); local current={Id=id(o),ParentId=o.Parent and id(o.Parent),Name=F.safeName(o),ClassName=cl,Path=F.safeFullName(o),PropertiesSource=initial and (SELECTION.Structure and 'structure.json' or 'instances.json') or 'transient_instances.json'}
+            st.row=current
             lifecycle(st,'Reparented',current,(st.world or inWorld) and (inWorld and 'ReparentedInWorld' or 'LeftWorld') or nil); st.world=inWorld; if C.policy.References then graph(o) end
         end,st.connections) end
         local assetFields=flags.Assets and F.V38.AssetFields[cl]
@@ -9603,7 +9623,7 @@ function F.installCapture39()
             end
             updateAsset(); changed(o,property,updateAsset,st.connections)
         end end end
-        if flags.Animation and cl=='Animation' then local function update() local e=catalog(C.animations,read(o,'AnimationId'),o,'AnimationInstance'); if e then emit('animations',{Instance=ref(o),AssetId=e.Id}) end end; update(); changed(o,'AnimationId',update,st.connections) end
+        if flags.Animation and cl=='Animation' then local function update() local e=catalog(C.animations,read(o,'AnimationId'),o,'AnimationInstance'); if e and st.animationAsset~=e.Id then if not initial or st.animationAsset then emit('animations',{Instance=ref(o),AssetId=e.Id}) end; st.animationAsset=e.Id end end; update(); changed(o,'AnimationId',update,st.connections) end
         if flags.Animation and cl=='Animator' then C.animators[o]=true; connect(o,'AnimationPlayed',function(t) beginTrack(t,o,false) end,st.connections); local ok,ts=pcall(function() return o:GetPlayingAnimationTracks() end); if ok then for _,t in ipairs(ts) do beginTrack(t,o,true) end end end
         if flags.Animation and cl=='HumanoidDescription' then for _,k in ipairs(descriptionKeys) do local function update() catalog(C.animations,read(o,k),o,'HumanoidDescription.'..k) end; update(); changed(o,k,update,st.connections) end end
         if flags.Animation and cl=='Humanoid' then description(o); connect(o,'ApplyDescriptionFinished',function() description(o) end,st.connections) end
@@ -9617,7 +9637,7 @@ function F.installCapture39()
         if flags.Input then C.inputObjects[o]=true end
         if flags.State then
         if o:IsA('ValueBase') then changed(o,'Value',function() state(o,'ValueChanged',props(o,{'Value'})) end,st.connections) end
-        if cl=='Tool' or cl=='ScreenGui' or cl=='Model' then state(o,initial and 'Initial' or 'Appeared',nil) end
+        if not initial and (cl=='Tool' or cl=='ScreenGui') then state(o,'Appeared',nil) end
         if cl=='ScreenGui' then changed(o,'Enabled',function() state(o,'MenuVisibility',props(o,{'Enabled'})) end,st.connections) end
         if cl=='Player' then connect(o,'CharacterAdded',function(ch) state(o,'CharacterAdded',ref(ch)) end,st.connections); connect(o,'CharacterRemoving',function(ch) state(o,'CharacterRemoving',ref(ch)) end,st.connections) end
         if cl=='Tool' then connect(o,'Equipped',function() state(o,'Equipped',nil) end,st.connections); connect(o,'Unequipped',function() state(o,'Unequipped',nil) end,st.connections) end
@@ -9625,14 +9645,24 @@ function F.installCapture39()
         end
     end
     local function remove(o)
-        local st=C.live[o]; if not st then return end
-        if st.flags.Lifecycle or C.policy.Runtime then local ok,row=pcall(snapshot,o); row=ok and row or st.row
+        local st=C.live[o]; if not st then
+            local oid=instanceIds[o]; local meta=oid and instanceMetaById[oid]
+            if C.policy.Transient and meta and not meta.ReferencedOnly then
+                local row={Id=oid,ParentId=meta.ParentId,Name=meta.Name,ClassName=meta.ClassName,Path=meta.Path,PropertiesSource='structure.json'}
+                local serial=emit('transient',{Event='Removing',Snapshot=row,Initial=true})
+                if serial and C.policy.Streaming and o:IsDescendantOf(workspace) then emit('streamed',{Event='Removing',Id=oid,SnapshotRef={Category='transient',Record=serial}}) end
+                if C.policy.References then C.removedIds[tostring(oid)]=true; C.graph[oid]=nil end
+            end
+            return
+        end
+        C.observerCount=math.max(0,C.observerCount-1)
+        if st.flags.Lifecycle or C.policy.Runtime then local row=st.row
         lifecycle(st,'Removing',row,st.world and 'Removing' or nil,{FirstSeen=st.first,ObservedLifetime=now()-st.first,Initial=st.initial}) end
         if C.guis[o] then gui(o,st,'Removing') end
         if C.audioObjects[o] then audio(o,'Removing'); if st.soundPlaying and st.soundStart and C.sounds[st.soundAsset] then C.sounds[st.soundAsset].ObservedDuration+=now()-st.soundStart end end
         if C.animators[o] then for t,a in pairs(C.tracks) do if a.animator==o then finishTrack(t,'AnimatorRemoved') end end end
         if st.flags.State and (o:IsA('Tool') or o:IsA('Model') or o:IsA('ScreenGui')) then state(o,'Removing',nil) end
-        C.removedIds[tostring(id(o))]=now(); disconnect(st.connections); C.live[o]=nil; C.animators[o]=nil; C.audioObjects[o]=nil; C.guis[o]=nil; C.dirtyGuis[o]=nil; C.parts[o]=nil; C.constraints[o]=nil; C.joints[o]=nil; C.inputObjects[o]=nil
+        C.removedIds[tostring(id(o))]=now(); C.graph[id(o)]=nil; disconnect(st.connections); C.live[o]=nil; C.animators[o]=nil; C.audioObjects[o]=nil; C.guis[o]=nil; C.dirtyGuis[o]=nil; C.parts[o]=nil; C.constraints[o]=nil; C.joints[o]=nil; C.inputObjects[o]=nil
     end
     local function sampleTracks(tnow)
         for t,a in pairs(C.tracks) do if tnow>=a.next then
@@ -9642,11 +9672,13 @@ function F.installCapture39()
             if not a.expected and math.abs(a.initialSpeed or 0)>0 and (s.Length or 0)>0 then a.expected=s.Length/math.abs(a.initialSpeed) end
             if s.IsPlaying then a.lastPlayingPosition=s.TimePosition; a.notPlayingSince=nil else a.notPlayingSince=a.notPlayingSince or tnow end
             local transition=s.Speed~=last.Speed or s.Priority~=last.Priority or s.WeightTarget~=last.WeightTarget or s.HumanoidState~=last.HumanoidState or s.IsPlaying~=last.IsPlaying
-            local weight=math.abs((s.WeightCurrent or 0)-(last.WeightCurrent or 0))>0.025; local reset=(s.TimePosition or 0)<(last.TimePosition or 0)-0.12 and (s.Speed or 0)>=0 and not s.Looped
-            if transition or weight or reset then a.fastUntil=tnow+0.5 end
-            a.next=tnow+(tnow<a.fastUntil and 0.05 or 0.25)
-            local overlaps={}; for ot,other in pairs(C.tracks) do if ot~=t and other.animator==a.animator and other.last.Priority==s.Priority and other.last.IsPlaying then overlaps[#overlaps+1]=other.playback end end
-            emit('playback',{Event='Sample',PlaybackId=a.playback,State=s,Transition=transition,WeightChanged=weight,PositionResetCandidate=reset,SamePriority=overlaps})
+            local weight=math.abs((s.WeightCurrent or 0)-(last.WeightCurrent or 0))>0.10; local reset=(s.TimePosition or 0)<(last.TimePosition or 0)-0.12 and (s.Speed or 0)>=0 and not s.Looped
+            a.next=tnow+CONFIG.CaptureAnimationSampleSeconds
+            if transition or weight or reset or tnow-(a.lastEmitted or a.start)>=2 then
+                local overlaps={}; for ot,other in pairs(C.tracks) do if ot~=t and other.animator==a.animator and other.last.Priority==s.Priority and other.last.IsPlaying then overlaps[#overlaps+1]=other.playback end end
+                emit('playback',{Event='Sample',PlaybackId=a.playback,State=s,Transition=transition,WeightChanged=weight,PositionResetCandidate=reset,SamePriority=overlaps})
+                a.lastEmitted=tnow
+            end
             a.last=s; if (a.stopped and tnow-a.stopped>4) or (a.notPlayingSince and tnow-a.notPlayingSince>4) then finishTrack(t,'StoppedWithoutEnded') end
         end end
     end
@@ -9658,22 +9690,26 @@ function F.installCapture39()
     end
     local function listKeys(map) local out={}; for o in pairs(map) do out[#out+1]=o end; return out end
     local function assemblies()
-        local step=budget(); local modelBounds={}; local groups={}; for _,p in ipairs(listKeys(C.parts)) do step(); if C.parts[p] then local root=read(p,'AssemblyRootPart'); if root then local rid=id(root); local a=groups[rid]; if not a then a={Root=ref(root),Properties=props(root,{'AssemblyMass','AssemblyCenterOfMass','AssemblyLinearVelocity','AssemblyAngularVelocity','Anchored','CFrame'}),Parts={},Constraints={}}; groups[rid]=a; local m=root:FindFirstAncestorOfClass('Model'); if m then local mb=modelBounds[m]; if mb==nil then local ok,cf,size=pcall(function() return m:GetBoundingBox() end); mb=ok and {CFrame=serializeValue(cf),Size=serializeValue(size)} or false; modelBounds[m]=mb end; if mb then a.Model=ref(m); a.Bounds=mb end end end; a.Parts[#a.Parts+1]=id(p); local cf,sz=read(p,'CFrame'),read(p,'Size'); if cf and sz then local h=sz/2; local rx,uy,lz=cf.RightVector,cf.UpVector,cf.LookVector; local ex=Vector3.new(math.abs(rx.X)*h.X+math.abs(uy.X)*h.Y+math.abs(lz.X)*h.Z,math.abs(rx.Y)*h.X+math.abs(uy.Y)*h.Y+math.abs(lz.Y)*h.Z,math.abs(rx.Z)*h.X+math.abs(uy.Z)*h.Y+math.abs(lz.Z)*h.Z); local lo,hi=cf.Position-ex,cf.Position+ex; a._min=a._min and Vector3.new(math.min(a._min.X,lo.X),math.min(a._min.Y,lo.Y),math.min(a._min.Z,lo.Z)) or lo; a._max=a._max and Vector3.new(math.max(a._max.X,hi.X),math.max(a._max.Y,hi.Y),math.max(a._max.Z,hi.Z)) or hi end end end end
-        for _,o in ipairs(listKeys(C.constraints)) do step(); if C.constraints[o] then local a=read(o,'Part0'); local b=read(o,'Part1'); local aa=read(o,'Attachment0'); local bb=read(o,'Attachment1'); a=a or (aa and aa.Parent); b=b or (bb and bb.Parent); local ra=a and read(a,'AssemblyRootPart'); local rb=b and read(b,'AssemblyRootPart'); local g=ra and groups[id(ra)]; if g then g.Constraints[#g.Constraints+1]={Instance=ref(o),OtherRoot=ref(rb),Properties=props(o,{'Enabled','Active','Part0','Part1','Attachment0','Attachment1'})} end end end
-        for rid,a in pairs(groups) do step(); table.sort(a.Parts); table.sort(a.Constraints,function(x,y) return x.Instance.Id<y.Instance.Id end); if a._min and a._max then a.AssemblyBounds={Min=serializeValue(a._min),Max=serializeValue(a._max),Size=serializeValue(a._max-a._min)} end; a._min=nil; a._max=nil; if not equal(C.assemblyKeys[rid],a) then C.assemblyKeys[rid]=a; emit('physics',a) end end
+        local step=budget(); local modelBounds={}; local groups={}; for _,p in ipairs(listKeys(C.parts)) do step(); if not capturing() then return end; if C.parts[p] then local root=read(p,'AssemblyRootPart'); if root then local rid=id(root); local a=groups[rid]; if not a then a={Root=ref(root),Properties=props(root,{'AssemblyMass','AssemblyCenterOfMass','AssemblyLinearVelocity','AssemblyAngularVelocity','Anchored','CFrame'}),Parts={},Constraints={}}; groups[rid]=a; local m=root:FindFirstAncestorOfClass('Model'); if m then local mb=modelBounds[m]; if mb==nil then local ok,cf,size=pcall(function() return m:GetBoundingBox() end); mb=ok and {CFrame=serializeValue(cf),Size=serializeValue(size)} or false; modelBounds[m]=mb end; if mb then a.Model=ref(m); a.Bounds=mb end end end; a.Parts[#a.Parts+1]=id(p); local cf,sz=read(p,'CFrame'),read(p,'Size'); if cf and sz then local h=sz/2; local rx,uy,lz=cf.RightVector,cf.UpVector,cf.LookVector; local ex=Vector3.new(math.abs(rx.X)*h.X+math.abs(uy.X)*h.Y+math.abs(lz.X)*h.Z,math.abs(rx.Y)*h.X+math.abs(uy.Y)*h.Y+math.abs(lz.Y)*h.Z,math.abs(rx.Z)*h.X+math.abs(uy.Z)*h.Y+math.abs(lz.Z)*h.Z); local lo,hi=cf.Position-ex,cf.Position+ex; a._min=a._min and Vector3.new(math.min(a._min.X,lo.X),math.min(a._min.Y,lo.Y),math.min(a._min.Z,lo.Z)) or lo; a._max=a._max and Vector3.new(math.max(a._max.X,hi.X),math.max(a._max.Y,hi.Y),math.max(a._max.Z,hi.Z)) or hi end end end end
+        for _,o in ipairs(listKeys(C.constraints)) do step(); if not capturing() then return end; if C.constraints[o] then local a=read(o,'Part0'); local b=read(o,'Part1'); local aa=read(o,'Attachment0'); local bb=read(o,'Attachment1'); a=a or (aa and aa.Parent); b=b or (bb and bb.Parent); local ra=a and read(a,'AssemblyRootPart'); local rb=b and read(b,'AssemblyRootPart'); local g=ra and groups[id(ra)]; if g then g.Constraints[#g.Constraints+1]={Instance=ref(o),OtherRoot=ref(rb),Properties=props(o,{'Enabled','Active','Part0','Part1','Attachment0','Attachment1'})} end end end
+        for rid,a in pairs(groups) do step(); if not capturing() then return end; table.sort(a.Parts); table.sort(a.Constraints,function(x,y) return x.Instance.Id<y.Instance.Id end); if a._min and a._max then a.AssemblyBounds={Min=serializeValue(a._min),Max=serializeValue(a._max),Size=serializeValue(a._max-a._min)} end; a._min=nil; a._max=nil; if not equal(C.assemblyKeys[rid],a) then C.assemblyKeys[rid]=a; emit('physics',a) end end
         for rid in pairs(C.assemblyKeys) do if not groups[rid] then C.assemblyKeys[rid]=nil; emit('physics',{RootId=rid,Removed=true}) end end
     end
     local function rigMotion()
         local active={}; for _,a in pairs(C.tracks) do if a.rig then local r=active[a.rig] or {}; active[a.rig]=r; r[#r+1]={PlaybackId=a.playback,State=a.last} end end
-        local groups={}; local step=budget(); for _,j in ipairs(listKeys(C.joints)) do step(); local info=C.joints[j]; local rig=info and info.Rig; if info and not rig then local _,_,found=context(j); info.Rig=found; rig=found end; if rig and active[rig] then local g=groups[rig] or {}; groups[rig]=g; g[#g+1]={Joint=ref(j),Properties=props(j,{'Transform','C0','C1','CFrame','WorldCFrame','Part0','Part1','TransformedWorldCFrame'})} end end
-        for rig,joints in pairs(groups) do emit('rig',{Rig=ref(rig),Tracks=active[rig],Joints=joints}) end
+        local groups={}; local step=budget(); for _,j in ipairs(listKeys(C.joints)) do step(); if not capturing() then return end; local info=C.joints[j]; local rig=info and info.Rig; if info and not rig then local _,_,found=context(j); info.Rig=found; rig=found end; if rig and active[rig] then local g=groups[rig] or {}; groups[rig]=g; g[#g+1]={Joint=ref(j),Properties=props(j,{'Transform','C0','C1','CFrame','WorldCFrame','Part0','Part1','TransformedWorldCFrame'})} end end
+        for rig,joints in pairs(groups) do
+            local key=id(rig); local motion={Tracks=active[rig],Joints=joints}
+            if not equal(C.rigKeys[key],motion) then C.rigKeys[key]=motion; emit('rig',{Rig=ref(rig),Tracks=motion.Tracks,Joints=motion.Joints}) end
+        end
     end
     local function terrain()
+        if #C.terrainFiles>=CONFIG.CaptureMaxTerrainChunks then return end
         local t=workspace:FindFirstChildOfClass('Terrain'); local char=LocalPlayer and LocalPlayer.Character; local root=char and char:FindFirstChild('HumanoidRootPart'); local cam=workspace.CurrentCamera; local pos=root and root.Position or cam and cam.CFrame.Position; if not t or not pos then return end
         local size=64; local cx,cy,cz=math.floor(pos.X/size),math.floor(pos.Y/size),math.floor(pos.Z/size)
         for dx=-1,1 do for dy=-1,1 do for dz=-1,1 do
             local x,y,z=cx+dx,cy+dy,cz+dz; local k=x..'_'..y..'_'..z
-            if not C.terrainSeen[k] then C.terrainSeen[k]=true; C.terrainQueue[#C.terrainQueue+1]={x,y,z,k} end
+            if not C.terrainSeen[k] and #C.terrainQueue+#C.terrainFiles<CONFIG.CaptureMaxTerrainChunks then C.terrainSeen[k]=true; C.terrainQueue[#C.terrainQueue+1]={x,y,z,k} end
         end end end
         local q=table.remove(C.terrainQueue,1); if not q then return end
         local min=Vector3.new(q[1]*size,q[2]*size,q[3]*size); local region=Region3.new(min,min+Vector3.new(size,size,size)):ExpandToGrid(4)
@@ -9684,7 +9720,7 @@ function F.installCapture39()
     end
     local function availability(final)
         local cp=game:GetService('ContentProvider'); local ids={}; if C.policy.Assets then for n in pairs(F.V38.AssetIndex) do ids[n]=true end end; for n in pairs(C.animations) do ids[n]=true end; for n in pairs(C.sounds) do ids[n]=true end
-        local processed=0; local step=budget(); local queue={}; for n in pairs(ids) do if not C.assetStatus[n] or now()-C.assetStatus[n].Time>15 then queue[#queue+1]=n end end; table.sort(queue,function(a,b) local aa=C.assetStatus[a]; local bb=C.assetStatus[b]; return (aa and aa.Time or -1)<(bb and bb.Time or -1) end); for _,n in ipairs(queue) do step(); if not C.assetStatus[n] or now()-C.assetStatus[n].Time>15 then local ok,v=pcall(function() return cp:GetAssetFetchStatus('rbxassetid://'..n) end); local row={Id=n,Status=ok and tostring(v) or 'QueryUnavailable',Error=not ok and tostring(v) or nil,Time=now()}; C.assetStatus[n]=row; emit('availability',row); processed+=1; if not final and processed>=50 then break end end end
+        local processed=0; local step=budget(); local queue={}; for n in pairs(ids) do if not C.assetStatus[n] or now()-C.assetStatus[n].Time>15 then queue[#queue+1]=n end end; table.sort(queue,function(a,b) local aa=C.assetStatus[a]; local bb=C.assetStatus[b]; return (aa and aa.Time or -1)<(bb and bb.Time or -1) end); for _,n in ipairs(queue) do step(); if not capturing() then return end; if not C.assetStatus[n] or now()-C.assetStatus[n].Time>15 then local ok,v=pcall(function() return cp:GetAssetFetchStatus('rbxassetid://'..n) end); local row={Id=n,Status=ok and tostring(v) or 'QueryUnavailable',Error=not ok and tostring(v) or nil,Time=now()}; C.assetStatus[n]=row; emit('availability',row); processed+=1; if not final and processed>=50 then break end end end
     end
     local function safe(name,fn) local ok,err=pcall(fn); if not ok then C.errors[name]=(C.errors[name] or 0)+1; C.errorSamples[name]=tostring(err) end end
     local function flushStates()
@@ -9698,8 +9734,8 @@ function F.installCapture39()
             selectionStatus.Text = message
         end
     end
-    function C.start()
-        if C.active then return end
+    function C.prepare()
+        if C.buffers then return end
         C.policy=C.makePolicy(SELECTION)
         if not C.policy.Enabled then
             F.log('Capture39: skipped (no matching capture options)')
@@ -9708,28 +9744,82 @@ function F.installCapture39()
         C.matched=0; C.inspected=0; C.frameSeconds=1/60
         local names={}; for name,enabled in pairs(C.policy) do if enabled and name~='Enabled' and name~='RuntimeOnly' then names[#names+1]=name end end; table.sort(names)
         F.log('Capture39 enabled: '..table.concat(names,', '))
-        C.active=true; C.stopping=false; C.workerRunning=false; C.pending=0; C.peakPending=0; C.categories={}; C.writerCursor=0; C.segmentWrites=0; C.segmentBytes=0; C.dirtyGuis={}; C.constraints={}; C.live={}; C.buffers={}; C.animations={}; C.sounds={}; C.tracks={}; C.animators={}; C.playbackCounter=0; C.graph={}; C.graphKeys={}; C.removedIds={}; C.audio={}; C.audioObjects={}; C.guis={}; C.parts={}; C.joints={}; C.inputObjects={}; C.stateWindow={}; C.assetStatus={}; C.otherAssets={}; C.assemblyKeys={}; C.terrainSeen={}; C.terrainAttempts={}; C.terrainQueue={}; C.terrainFiles={}; C.errors={}; C.errorSamples={}; C.connections={}
-        F.ensureFolder(OUTPUT_FOLDER..'/capture_segments'); if C.policy.Terrain then F.ensureFolder(OUTPUT_FOLDER..'/terrain') end
+        C.active=false; C.stopping=false; C.workerRunning=false; C.accepted=0; C.pendingBytes=0; C.acceptedBytes=0; C.peakPendingBytes=0; C.writerRunning=false; C.dropped={}; C.observerCount=0; C.observersOmitted=0; C.rigKeys={}; C.baselineCount=0; C.candidateBuckets={{},{},{}}; C.candidateSeen=setmetatable({},{__mode="k"}); C.candidateOmitted=0; C.runtimeCandidates={}; C.pending=0; C.peakPending=0; C.categories={}; C.writerCursor=0; C.segmentWrites=0; C.segmentBytes=0; C.dirtyGuis={}; C.constraints={}; C.live={}; C.buffers={}; C.animations={}; C.sounds={}; C.tracks={}; C.animators={}; C.playbackCounter=0; C.graph={}; C.graphKeys={}; C.removedIds={}; C.audio={}; C.audioObjects={}; C.guis={}; C.parts={}; C.joints={}; C.inputObjects={}; C.stateWindow={}; C.assetStatus={}; C.otherAssets={}; C.assemblyKeys={}; C.terrainSeen={}; C.terrainAttempts={}; C.terrainQueue={}; C.terrainFiles={}; C.errors={}; C.errorSamples={}; C.connections={}
+        F.ensureFolder(OUTPUT_FOLDER..'/capture_segments'); if SELECTION.Structure then F.ensureFolder(OUTPUT_FOLDER..'/terrain') end
+    end
+    function C.registerBaseline(o,oid,cl,properties,attributes)
+        if not C.buffers then return end
+        C.baselineCount+=1
+        if C.policy.References then
+            local links={}
+            for k,v in pairs(properties or {}) do
+                if k~='Parent' and type(v)=='table' and v.__type=='Instance' and v.Id then links[k]=v.Id end
+            end
+            if next(links) then C.graph[oid or id(o)]=links end
+        end
+        if C.policy.Animations and cl=='Animation' then catalog(C.animations,properties.AnimationId or read(o,'AnimationId'),o,'AnimationInstance',nil,{}) end
+        if C.policy.Audio and cl=='Sound' then catalog(C.sounds,properties.SoundId or read(o,'SoundId'),o,'Sound',nil,{}) end
+        if C.policy.Audio and (cl=='Sound' or cl=='Wire' or cl=='SoundGroup' or cl:match('^Audio') or F.classIsA(o,cl,'SoundEffect')) then
+            oid=oid or id(o)
+            local selected={}
+            for _,k in ipairs(audioKeys) do if k~='TimePosition' and properties[k]~=nil then selected[k]=properties[k] end end
+            C.audio[tostring(oid)]={Instance=ref(o),Properties=selected,Time=0}
+        end
+        if not (CONFIG.RuntimeTrace or SELECTION.AvatarInspection) then return end
+        if C.candidateSeen[o] then return end
+        local priority
+        if REMOTE_BUCKETS[cl] or cl=='Tool' or cl=='Animator' or cl=='Animation' or cl=='Sound' or cl=='Player' or cl=='Humanoid' or cl=='HumanoidDescription' or F.safeIsA(o,'ValueBase') or INTERACTION_CLASSES[cl] or RESEARCH_INTERACTION_SIGNALS[cl] then priority=1
+        elseif F.GUI_CLASSES[cl] or next(attributes or {}) or cl=='Motor6D' or cl=='Bone' or cl=='InputContext' or cl=='InputAction' or cl=='InputBinding' then priority=2
+        elseif PHYSICS_CLASSES[cl] or (F.V38.AssetFields[cl] and not F.classIsA(o,cl,'BasePart')) or F.classIsA(o,cl,'SoundEffect') or cl=='Wire' or cl:match('^Audio') or (F.classIsA(o,cl,'BasePart') and read(o,'Anchored')==false) then priority=3 end
+        if not priority then return end
+        local bucket=C.candidateBuckets[priority]
+        if #bucket>=CONFIG.CaptureMaxObservers then C.candidateOmitted+=1; return end
+        C.candidateSeen[o]=true; bucket[#bucket+1]=o
+    end
+    function C.prepareCandidates()
+        if not C.buffers then C.prepare() end
+        if not C.buffers then return end
+        if C.baselineCount==0 or not SELECTION.Structure then
+            local step=budget()
+            for _,service in ipairs(game:GetChildren()) do
+                if service~=selectionGui and not (CONFIG.SkipEngineInternals and (service.Name=='CoreGui' or service.Name=='CorePackages')) then
+                    local ok,objects=pcall(service.GetDescendants,service)
+                    if ok then for _,o in ipairs(objects) do
+                        if not (selectionGui and o:IsDescendantOf(selectionGui)) and not C.candidateSeen[o] then
+                            local cl=F.safeClassName(o); local attrs={}; local got,a=pcall(o.GetAttributes,o); if got then attrs=a end
+                            C.registerBaseline(o,instanceIds[o],cl,{},attrs)
+                        end
+                        step()
+                    end end
+                end
+            end
+        end
+        for _,bucket in ipairs(C.candidateBuckets) do for _,o in ipairs(bucket) do
+            if #C.runtimeCandidates<CONFIG.CaptureMaxObservers then C.runtimeCandidates[#C.runtimeCandidates+1]=o else C.candidateOmitted+=1 end
+        end end
+        C.candidateCount=#C.runtimeCandidates; C.candidateBuckets={{},{},{}}; C.candidateSeen=nil
+    end
+    function C.start()
+        if not C.buffers or C.active or not C.deadline then return end
+        C.active=true; C.stopping=false; C.initializing=true
         connect(game:GetService('RunService'),'Heartbeat',function(dt) if type(dt)=='number' and dt>0 then C.frameSeconds=C.frameSeconds*0.85+dt*0.15 end end,C.connections)
         connect(game,'DescendantAdded',function(o) observe(o,false) end,C.connections); connect(game,'DescendantRemoving',remove,C.connections)
         if C.policy.Inputs then local cas=game:GetService('ContextActionService'); for _,ev in ipairs({'BoundActionAdded','BoundActionChanged','BoundActionRemoved'}) do connect(cas,ev,function() C.actionsDirty=true end,C.connections) end end
-        C.initializing=true
-        reportProgress("Capture: indexing initial instances",true)
-        task.spawn(function() C.workerRunning=true; safe("CaptureWorker",function() local last={}; last.Progress=now(); while C.active and not C.stopping do local t=now(); if C.policy.Playback then safe('Tracks',function() sampleTracks(t) end) end
-            if C.policy.Gui then local guiStep=budget(); for _,o in ipairs(listKeys(C.dirtyGuis)) do guiStep(); local st=C.live[o]; if st and st.dirty and t>=(st.nextGui or 0) then safe('Gui',function() local done=t-st.lastGuiChange>0.15; gui(o,st,done and 'Final' or 'Intermediate'); st.dirty=not done; st.nextGui=t+0.12; if done then C.dirtyGuis[o]=nil end end) end end end
+        reportProgress("Capture: registering prioritized runtime observers",true)
+        task.spawn(function() C.workerRunning=true; safe("CaptureWorker",function() local last={}; last.Progress=now(); while capturing() do local t=now(); if C.policy.Playback then safe('Tracks',function() sampleTracks(t) end) end
+            if C.policy.Gui then local guiStep=budget(); for _,o in ipairs(listKeys(C.dirtyGuis)) do guiStep(); if not capturing() then break end; local st=C.live[o]; if st and st.dirty and t>=(st.nextGui or 0) then safe('Gui',function() local done=t-st.lastGuiChange>0.15; gui(o,st,done and 'Final' or 'Intermediate'); st.dirty=not done; st.nextGui=t+0.12; if done then C.dirtyGuis[o]=nil end end) end end end
             local function periodic(name,interval,fn) if t-(last[name] or -interval)>=interval then last[name]=t; safe(name,fn) end end
-            if C.policy.Animations then periodic('Animators',0.5,function() for animator in pairs(C.animators) do local ok,ts=pcall(function() return animator:GetPlayingAnimationTracks() end); if ok then for _,t in ipairs(ts) do if not C.tracks[t] then beginTrack(t,animator,true) end end end end end) end
+            if C.policy.Animations then periodic('Animators',1.5,function() for animator in pairs(C.animators) do local ok,ts=pcall(function() return animator:GetPlayingAnimationTracks() end); if ok then for _,t in ipairs(ts) do if not C.tracks[t] then beginTrack(t,animator,true) end end end end end) end
             if C.policy.Inputs then periodic('Inputs',C.actionsDirty and 0.25 or 1,function() C.actionsDirty=false; actions() end) end
             if not C.initializing then
                 if C.policy.Physics then periodic('Physics',3,assemblies) end
                 if C.policy.Terrain then periodic('Terrain',0.75,terrain) end
                 if C.policy.Assets or C.policy.Animations then periodic('Availability',1.5,availability) end
             end
-            if C.policy.Rig then periodic('Rig',0.2,rigMotion) end
-            if C.policy.Audio then periodic('Audio',0.8,function() local step=budget(); for _,o in ipairs(listKeys(C.audioObjects)) do step(); if C.audioObjects[o] then audio(o,'Sample') end end end) end
+            if C.policy.Rig then periodic('Rig',CONFIG.CaptureRigSampleSeconds,rigMotion) end
+            if C.policy.Audio then periodic('Audio',2,function() local step=budget(); for _,o in ipairs(listKeys(C.audioObjects)) do step(); if not capturing() then return end; if C.audioObjects[o] then audio(o,'Sample') end end end) end
             if C.policy.References and not C.initializing then periodic('ReferenceGraph',0.1,function() local cursor=C.graphCursor; if cursor and not C.live[cursor] then cursor=nil end; for _=1,80 do local o=next(C.live,cursor); if not o then C.graphCursor=nil; break end; graph(o); cursor=o; C.graphCursor=o end end) end
             if C.policy.States then periodic('StateGroups',1,flushStates) end
-            periodic('Flush',C.pending>=8192 and 0.12 or 0.35,function() pumpWriter(now()) end)
             periodic('Progress',10,function()
                 if not C.initializing then
                     reportProgress(string.format("Capture live: %ds | %d segments | %.1f MB | %d queued",math.floor(now()),C.segmentWrites,C.segmentBytes/1048576,C.pending),false)
@@ -9737,48 +9827,47 @@ function F.installCapture39()
             end)
             task.wait(0.05)
         end end); C.workerRunning=false end)
-        -- Scan service subtrees once, skipping engine and dumper-owned UI branches.
-        -- No expensive observation is performed for rejected classes.
-        local initial={}; local step=budget()
-        for _,service in ipairs(game:GetChildren()) do
-            if not (CONFIG.SkipEngineInternals and (service.Name=='CoreGui' or service.Name=='CorePackages')) and service~=runtimeCoreGui and service~=selectionGui then
-                initial[#initial+1]=service
-                local ok,children=pcall(service.GetDescendants,service)
-                if ok then for _,o in ipairs(children) do initial[#initial+1]=o end end
-                step()
+        task.spawn(function()
+            C.writerRunning=true
+            safe('CaptureWriter',function()
+                while capturing() do
+                    pumpWriter(now())
+                    task.wait((C.pending>=4000 or C.pendingBytes>=8*1024*1024) and 0.05 or 0.15)
+                end
+            end)
+            C.writerRunning=false
+        end)
+        task.spawn(function()
+            C.registrationRunning=true
+            local step=budget()
+            for i,o in ipairs(C.runtimeCandidates) do
+                if not capturing() then break end
+                if o.Parent and o:IsDescendantOf(game) then safe('InitialObservation',function() observe(o,true) end) end
+                C.inspected=i; step()
             end
-        end
-        local total=#initial; local inspected=0; local nextReport=now()+3
-        reportProgress(string.format("Indexing: 0/%d (0%%)",total),true)
-        for i,o in ipairs(initial) do
-            if not C.active then break end
-            if o:IsDescendantOf(game) then safe('InitialObservation',function() observe(o,true) end) end
-            inspected=i; C.inspected=i
-            if now()>=nextReport then
-                reportProgress(string.format("Indexing: %d/%d (%d%%) | %d matched",i,total,math.floor(i/math.max(1,total)*100),C.matched),true)
-                F.log(string.format("Capture archive: %d segments | %.1f MB | %d queued",C.segmentWrites,C.segmentBytes/1048576,C.pending))
-                nextReport=now()+3
-            end
-            step()
-        end
-        if C.policy.Inputs then safe('InitialActions',actions) end
-        C.initializing=false
-        reportProgress(string.format("Initial index: %d/%d inspected | %d matched",inspected,total,C.matched),true)
+            C.initializing=false; C.registrationRunning=false
+            if capturing() and C.policy.Inputs then safe('InitialActions',actions) end
+            F.log(string.format("Runtime observers: %d/%d inspected | %d matched",C.inspected,#C.runtimeCandidates,C.matched))
+        end)
     end
     function C.stop()
         if not C.active then return end
-        C.stopping=true
-        reportProgress("Capture: final samples",true)
-        while C.workerRunning do task.wait() end
-        if C.policy.Inputs then safe('FinalActions',actions) end; if C.policy.Physics then safe('FinalPhysics',assemblies) end; if C.policy.Rig then safe('FinalRig',rigMotion) end
-        for t in pairs(C.tracks) do finishTrack(t,'CaptureEnded') end
-        for o in pairs(C.guis) do local st=C.live[o]; if st and st.dirty then safe('GuiFinal',function() gui(o,st,'CaptureEnded') end) end end
-        for o in pairs(C.audioObjects) do local st=C.live[o]; if st and st.soundPlaying and st.soundStart and C.sounds[st.soundAsset] then C.sounds[st.soundAsset].ObservedDuration+=now()-st.soundStart end end
-        if C.policy.Terrain then if #C.terrainFiles==0 then safe('TerrainFinal',terrain) end; local terrainBudget=math.min(#C.terrainQueue,27); for _=1,terrainBudget do safe('TerrainFinal',terrain) end end
-        if C.policy.States then flushStates() end; if C.policy.Assets or C.policy.Animations then safe('AvailabilityFinal',function() availability(true) end) end
-        C.active=false; disconnect(C.connections); for _,st in pairs(C.live) do disconnect(st.connections) end
+        C.stopping=true; C.active=false
+        disconnect(C.connections)
+        for _,st in pairs(C.live) do disconnect(st.connections) end
+        while C.workerRunning or C.registrationRunning or C.writerRunning do task.wait() end
+        C.finalizing=true
+        for t,a in pairs(C.tracks) do
+            if a.entry then a.entry.ObservedDuration+=math.max(0,now()-a.start) end
+            emit('playback',{Event='Finalized',PlaybackId=a.playback,AssetId=a.asset,Reason='CaptureEnded',ObservedDuration=math.max(0,now()-a.start),State=a.last,Loops=a.loops,ObservedFromStart=not a.already})
+            disconnect(a.connections); C.tracks[t]=nil
+        end
+        for _,st in pairs(C.live) do if st.soundPlaying and st.soundStart and C.sounds[st.soundAsset] then C.sounds[st.soundAsset].ObservedDuration+=math.max(0,now()-st.soundStart) end end
+        if C.policy.States then flushStates() end
+        C.finalizing=false
         for t in pairs(F.V38.TrackMarkerNames or {}) do F.V38.releaseObserver(t) end
         for _,item in pairs(F.V38.MarkerLookupCache or {}) do if item.Status=='Pending' or item.Status=='Loading' then item.Status='NotCompletedBeforeCaptureEnd' end end
+        C.live={}; C.runtimeCandidates={}; C.parts={}; C.constraints={}; C.guis={}; C.audioObjects={}; C.joints={}; C.animators={}
         reportProgress(string.format("Saving capture: %d queued",C.pending),true)
         local nextReport=now()+3
         for _,cat in ipairs(C.categories) do local b=C.buffers[cat]; while pending(b)>0 do if not C.flush(cat) then break end; if now()>=nextReport then reportProgress(string.format("Saving: %d queued | %d files",C.pending,C.segmentWrites),true); nextReport=now()+3 end; task.wait() end end
@@ -9796,20 +9885,61 @@ function F.installCapture39()
         if writtenFiles then for _,b in pairs(C.buffers) do for _,seg in ipairs(b.Parts) do writtenFiles[#writtenFiles+1]={File=seg.File,Success=true,Required=false,Records=seg.Count} end end; for _,chunk in ipairs(C.terrainFiles) do writtenFiles[#writtenFiles+1]={File=chunk.File,Success=chunk.Written,Required=false} end end
         local function catdoc(map,cat) local d=document(cat); d.Assets=map; d.UniqueAssets=count(map); return d end
         if C.policy.Animations then local animationDoc=catdoc(C.animations,'animations'); animationDoc.MarkerLookups=F.V38.MarkerLookupCache or {}; write('animation_catalogue.json',animationDoc); write('animation_playback_analysis.json',document('playback')) end
-        if C.policy.Streaming then local worldDoc=document('streamed'); worldDoc.SnapshotStorage='transient_instances.json'; worldDoc.SnapshotReferenceSchema='SnapshotRef.Record is the 1-based record number across transient segments and remaining records; segment FirstRecord and Count locate it.'; write('streamed_instances.json',worldDoc) end; if C.policy.Transient then write('transient_instances.json',document('transient')) end; if C.policy.Inputs then write('input_actions.json',document('inputs')) end
+        if C.policy.Streaming then local worldDoc=document('streamed'); worldDoc.InitialSnapshotSource='structure.json'; worldDoc.RecordsAreChanges=true; worldDoc.SnapshotStorage='transient_instances.json'; worldDoc.SnapshotReferenceSchema='SnapshotRef.Record is the 1-based record number across transient segments and remaining records; segment FirstRecord and Count locate it.'; write('streamed_instances.json',worldDoc) end; if C.policy.Transient then write('transient_instances.json',document('transient')) end; if C.policy.Inputs then write('input_actions.json',document('inputs')) end
         if C.policy.Audio then local au=document('audio'); au.Nodes=C.audio; au.Wires={}; for _,node in pairs(C.audio) do if node.Instance.ClassName=='Wire' then au.Wires[#au.Wires+1]={Wire=node.Instance,Source=node.Properties.SourceInstance,Target=node.Properties.TargetInstance,SourcePin=node.Properties.SourceName,TargetPin=node.Properties.TargetName,Connected=node.Properties.Connected} end end; write('audio_graph.json',au); write('sound_catalogue.json',catdoc(C.sounds,'audio')) end; if C.policy.Physics then write('physics_assemblies.json',document('physics')) end
         if C.policy.Gui then local guiDoc=document('gui'); write('runtime_gui.json',{DumpId=currentDumpId,Enabled=C.policy.Gui,Active=false,Frozen=runtimeHookState.Frozen,RollingWindow=true,WindowSeconds=CONFIG.RuntimeRingWindowSeconds,Total=#guiCapture.Records,Changes=guiCapture.Records,Differential=guiDoc}) end
         if C.policy.States then write('observed_state_transitions.json',{DumpId=currentDumpId,Observations=document('states'),Groups=document('state_groups')}) end; if C.policy.Rig then write('rig_motion.json',document('rig')) end
-        if C.policy.References then local incoming={}; for src,links in pairs(C.graph) do for property,target in pairs(links) do local s=tostring(target); incoming[s]=incoming[s] or {}; incoming[s][#incoming[s]+1]={Source=src,Property=property} end end
-        local gd=document('references'); local outgoing={}; for src,links in pairs(C.graph) do outgoing[tostring(src)]=links end; gd.Outgoing=outgoing; gd.Incoming=incoming; gd.RemovedInstanceIds=C.removedIds; write('instance_reference_graph.json',gd) end
+        if C.policy.References then
+            local gd=document('references'); local outgoing={}; for src,links in pairs(C.graph) do outgoing[tostring(src)]=links end
+            gd.Outgoing=outgoing; gd.RemovedInstanceIds=C.removedIds; gd.ParentEdgesSource='instances.json'; gd.IncomingDerivedFrom='Outgoing'; gd.RecordsAreChanges=true
+            write('instance_reference_graph.json',gd)
+        end
         if C.policy.Assets or C.policy.Animations then local av=document('availability'); av.Latest=C.assetStatus; av.OtherContent=C.otherAssets; av.Caveat='Fetch status is not a permission diagnosis; no forced loads'; write('asset_availability.json',av) end
-        if C.policy.Terrain then write('terrain/index.json',{DumpId=currentDumpId,Chunks=C.terrainFiles,Pending=#C.terrainQueue,Scope='Naturally visited client regions only',Errors=C.errors}) end
-        write('capture_coverage.json',{DumpId=currentDumpId,Errors=C.errors,ErrorSamples=C.errorSamples,ClientVisibleOnly=true,SelectionPolicy=C.policy,InitialInspected=C.inspected,MatchedObservations=C.matched,SegmentDirectory='capture_segments',MarkerLookup=F.V38.MarkerLookupCache,Performance={PeakPending=C.peakPending,Pending=C.pending,SegmentWrites=C.segmentWrites,SegmentBytes=C.segmentBytes,ScanBudgetSeconds=frameBudget(),MinScanBudgetSeconds=0.0015,MaxScanBudgetSeconds=0.007,SmoothedFrameSeconds=C.frameSeconds,PhysicsIntervalSeconds=3,SharedLifecycleSnapshots=true}})
-        write('instances.json',F.buildInstanceIndex())
+        if SELECTION.Structure then write('terrain/index.json',{DumpId=currentDumpId,Enabled=C.policy.Terrain,Chunks=C.terrainFiles,Pending=#C.terrainQueue,MaxChunks=CONFIG.CaptureMaxTerrainChunks,Scope=C.policy.Terrain and 'Naturally visited client regions only' or 'Terrain properties in structure.json; detailed voxels disabled',Errors=C.errors}) end
+        write('capture_coverage.json',{DumpId=currentDumpId,Errors=C.errors,ErrorSamples=C.errorSamples,ClientVisibleOnly=true,SelectionPolicy=C.policy,InitialInspected=C.inspected,StaticBaselineNodes=C.baselineCount,LegacyPrimed=C.legacyPrimed or 0,RuntimeCandidates=C.candidateCount or 0,UninspectedCandidates=math.max(0,(C.candidateCount or 0)-C.inspected),MatchedObservations=C.matched,ObserversOmitted=C.observersOmitted,CandidatesOmitted=C.candidateOmitted,DroppedByCategory=C.dropped,RuntimeConfiguredSeconds=CONFIG.RuntimeTracePostSeconds,RuntimeObservedSeconds=C.captureElapsed or 0,SegmentDirectory='capture_segments',MarkerLookup=F.V38.MarkerLookupCache,Performance={PeakPending=C.peakPending,Pending=C.pending,SegmentWrites=C.segmentWrites,SegmentBytes=C.segmentBytes,ScanBudgetSeconds=frameBudget(),MinScanBudgetSeconds=0.0015,MaxScanBudgetSeconds=0.007,SmoothedFrameSeconds=C.frameSeconds,PhysicsIntervalSeconds=3,RigIntervalSeconds=CONFIG.CaptureRigSampleSeconds,AnimationIntervalSeconds=CONFIG.CaptureAnimationSampleSeconds,MaxPendingRecords=CONFIG.CaptureMaxPendingRecords,MaxArchivedRecords=CONFIG.CaptureMaxArchivedRecords,AcceptedRecords=C.accepted,EstimatedAcceptedBytes=C.acceptedBytes,PeakEstimatedPendingBytes=C.peakPendingBytes,EstimatedPendingBytes=C.pendingBytes,MaxEstimatedPendingBytes=CONFIG.CaptureMaxPendingBytes,MaxEstimatedArchiveBytes=CONFIG.CaptureMaxArchiveBytes,SharedLifecycleSnapshots=true}})
     end
 end
 
 F.installCapture39()
+
+function F.cleanupCompletedRecovery(files, manifestWriteOk)
+    if not CONFIG.CleanupRecoveryOnSuccess or not recoveryState.Folder or not manifestWriteOk or recoveryFlushBusy or recoveryState.FailedWrites>0 then return false end
+    for _,file in ipairs(files or {}) do if file.Success==false then return false end end
+    if F.Capture39 and F.Capture39.buffers then
+        for _,buffer in pairs(F.Capture39.buffers) do if buffer.Failed>0 then return false end end
+    end
+    if type(readfile)~="function" then return false end
+    local ok,raw=pcall(readfile,MANIFEST_FILE)
+    if not ok then return false end
+    local decoded,manifest=pcall(HttpService.JSONDecode,HttpService,raw)
+    if not decoded or type(manifest)~="table" or manifest.DumpId~=currentDumpId or manifest.Complete~=true then return false end
+    local folder=recoveryState.Folder
+    local removed=false
+    if type(delfolder)=="function" then removed=pcall(delfolder,folder) end
+    if not removed and type(delfile)=="function" then
+        removed=true
+        for stream,sequence in pairs(recoveryState.Sequences) do
+            for i=1,sequence do
+                local path=string.format("%s/%s_%06d.json",folder,string.lower(stream),i)
+                if not pcall(delfile,path) then removed=false end
+            end
+        end
+        for _,name in ipairs({"index.json","status.json"}) do pcall(delfile,folder.."/"..name) end
+    end
+    if removed and type(isfile)=="function" then
+        for stream,sequence in pairs(recoveryState.Sequences) do
+            if sequence>0 then
+                local checked,exists=pcall(isfile,string.format("%s/%s_%06d.json",folder,string.lower(stream),sequence))
+                if not checked or exists then removed=false; break end
+            end
+        end
+    end
+    if removed then
+        recoveryState.Folder=nil
+        F.log("Recovery: completed run checkpoints removed")
+    end
+    return removed
+end
 
 function F.run()
     if type(shared) == "table" then
@@ -9834,7 +9964,7 @@ function F.run()
     end
     table.sort(chosen)
     F.log("Starting dump | " .. table.concat(chosen, ", "))
-    F.log("Adaptive frame yielding enabled; recovery checkpoints and full final exports remain active")
+    F.log("Static snapshot first; bounded runtime capture and verified recovery cleanup enabled")
     CONFIG.GuiCapture = SELECTION.GUI
     CONFIG.VisualCapture = SELECTION.Visuals
     CONFIG.RuntimeTrace = SELECTION.Runtime or SELECTION.InteractionResearch
@@ -9843,7 +9973,7 @@ function F.run()
     CONFIG.RuntimeTraceGui = SELECTION.Runtime and SELECTION.GUI
     CONFIG.DecompileLocalScripts = SELECTION.LocalSources
     CONFIG.DecompileModuleScripts = SELECTION.ModuleSources
-    CONFIG.RuntimePrimeBeforeSnapshot = CONFIG.RuntimeTrace and not SELECTION.Structure
+    CONFIG.RuntimePrimeBeforeSnapshot = false
     clientDecompileStats.Enabled = CONFIG.DecompileLocalScripts
     moduleDecompileStats.Enabled = CONFIG.DecompileModuleScripts
     if not capabilities.writefile then
@@ -9900,28 +10030,23 @@ function F.run()
         Note = "A native client crash cannot be caught by Luau; consult diagnostics.json and recovery/ if the run is interrupted."
     }, "crash_report.json"))
     snapshotBusy = true
-    checkpointStage("runtime_start")
+    checkpointStage("static_start")
     runtimeStartedAt = os.clock()
     F.log("Startup: script discovery")
     F.startScriptDiscovery()
-    F.Capture39.start()
-    checkpointStage("runtime_observers")
-    F.startRuntimeTrace()
-    F.log("Startup: runtime observers ready")
-    if SELECTION.AvatarInspection then F.startAvatarInspection() end
+    F.Capture39.prepare()
 
     if SELECTION.AvatarInspection and not SELECTION.Structure and not SELECTION.GUI
         and not SELECTION.Remotes and not SELECTION.Scripts and not SELECTION.Values
         and not SELECTION.PlayersTools and not SELECTION.Visuals and not SELECTION.Runtime
         and not SELECTION.LocalSources and not SELECTION.ModuleSources then
         checkpointStage("avatar_inspection_only")
-        local endsAt = os.clock() + CONFIG.RuntimeTracePostSeconds
-        while os.clock() < endsAt do
-            task.wait(math.min(1, math.max(0.03, endsAt - os.clock())))
-        end
-        F.finishAvatarInspection()
+        snapshotBusy = false
+        snapshotFinalized = true
+        F.finishRuntimeTraceAfterSnapshot()
         local avatarWrittenFiles={}
         F.V38.export(avatarWrittenFiles)
+        F.writeJSONDocument(INSTANCES_FILE, F.buildInstanceIndex(), "instances.json", avatarWrittenFiles, false)
         snapshotBusy = false
         snapshotFinalized = true
         F.writeSafe(ERRORS_FILE, F.encodeJSON(errors, "errors.json"))
@@ -9943,6 +10068,7 @@ function F.run()
         }, "manifest.json"))
         currentStage = "complete"
         if flushRecovery then flushRecovery(true) end
+        F.cleanupCompletedRecovery(avatarWrittenFiles, true)
         if writeDiagnostics then writeDiagnostics("Complete") end
         F.stopScriptDiscovery()
         F.log("Avatar inspection finished:", AVATAR_INSPECTION_FILE)
@@ -9960,6 +10086,7 @@ function F.run()
         F.finishRuntimeTraceAfterSnapshot()
         local runtimeWrittenFiles={}
         F.V38.export(runtimeWrittenFiles)
+        F.writeJSONDocument(INSTANCES_FILE, F.buildInstanceIndex(), "instances.json", runtimeWrittenFiles, false)
         if SELECTION.AvatarInspection then
             F.finishAvatarInspection()
         end
@@ -9988,6 +10115,7 @@ function F.run()
                 Saved = recoveryState.Saved
             }, "recovery_status.json"))
         end
+        F.cleanupCompletedRecovery(runtimeWrittenFiles, true)
         if writeDiagnostics then writeDiagnostics("Complete") end
         F.stopScriptDiscovery()
         F.log("Runtime-only dump finished:", OUTPUT_FOLDER)
@@ -10106,10 +10234,8 @@ function F.run()
     local instanceCount = #instanceIndex
     local pathStats = F.buildPathStats(instanceIndex)
 
-    checkpointStage("write_instances")
-    if SELECTION.Structure then
-        F.writeJSONDocument(INSTANCES_FILE, instanceIndex, "instances.json", writtenFiles, true)
-    end
+    checkpointStage("prepare_instances")
+    -- The final identity index is exported once, after dynamic discovery.
 
     checkpointStage("build_state_index")
     local stateDocument = F.buildStateIndex(instanceIndex)
@@ -10194,28 +10320,9 @@ function F.run()
 
     checkpointStage("runtime_post_capture")
     F.finishRuntimeTraceAfterSnapshot()
-    if SELECTION.AvatarInspection and not CONFIG.RuntimeTrace then
-        local observationSeconds = math.max(0, tonumber(CONFIG.RuntimeTracePostSeconds) or 0)
-        local remaining = observationSeconds - (os.clock() - F.avatarInspection.StartedAt)
-        if remaining > 0 then
-            checkpointStage("character_observation")
-        end
-        while remaining > 0 and F.avatarInspection.Active do
-            if selectionStatus and selectionStatus.Parent then
-                selectionStatus.Text = string.format("Character observation: %ds left", math.ceil(remaining))
-            end
-            task.wait(math.min(0.5, remaining))
-            remaining = observationSeconds - (os.clock() - F.avatarInspection.StartedAt)
-        end
-    end
-
     F.stopScriptDiscovery()
     scriptsDocument.Total = F.totalScriptCount()
     for _, bucket in pairs(scriptIndex) do F.sortRecordsByPath(bucket) end
-    -- Scripts registered after the first snapshot still need resolvable instance IDs.
-    if SELECTION.Structure then
-        F.writeSafe(INSTANCES_FILE, F.encodeJSON(F.buildInstanceIndex(), "instances_final.json"))
-    end
     scriptsDocument.ActorContexts = F.exportActorContexts()
     scriptsDocument.Discovery = {
         Discovered = F.scriptDiscovery.Discovered,
@@ -10365,7 +10472,7 @@ function F.run()
         Frozen = runtimeHookState.Frozen,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Observed = guiCapture.ObservedCount,
         ObserverOmissions = guiCapture.OmittedObservers,
         Total = #guiCapture.Records,
@@ -10380,7 +10487,7 @@ function F.run()
         FreezeInfo = runtimeHookState.FreezeInfo,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #runtimeValueRecords,
         Changes = runtimeValueRecords
     }
@@ -10393,7 +10500,7 @@ function F.run()
         FreezeInfo = runtimeHookState.FreezeInfo,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #runtimeAttributeRecords,
         Changes = runtimeAttributeRecords
     }
@@ -10407,7 +10514,7 @@ function F.run()
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
         SampleInterval = CONFIG.RuntimeCharacterSampleInterval,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #runtimeCharacterRecords,
         Records = runtimeCharacterRecords
     }
@@ -10419,7 +10526,7 @@ function F.run()
         Frozen = runtimeHookState.Frozen,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #runtimeLogRecords,
         Records = runtimeLogRecords
     }
@@ -10432,7 +10539,7 @@ function F.run()
         FreezeInfo = runtimeHookState.FreezeInfo,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #runtimeTimelineRecords,
         Timeline = runtimeTimelineRecords
     }
@@ -10452,7 +10559,7 @@ function F.run()
         FreezeInfo = runtimeHookState.FreezeInfo,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Total = #runtimeHookState.HookRecords,
         Records = runtimeHookState.HookRecords
     }
@@ -10465,7 +10572,7 @@ function F.run()
         FreezeInfo = runtimeHookState.FreezeInfo,
         RollingWindow = true,
         WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = os.clock() - runtimeStartedAt,
+        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
         Baseline = runtimeHookState.HookIntegrityBaseline,
         LastSnapshot = runtimeHookState.HookIntegrityLast,
         Total = #runtimeHookState.HookIntegrityRecords,
@@ -10571,6 +10678,9 @@ function F.run()
             "avatar_inspection.json", writtenFiles, true)
     end
     F.V38.export(writtenFiles)
+    if SELECTION.Structure or SELECTION.Runtime or SELECTION.Scripts or SELECTION.LocalSources or SELECTION.ModuleSources then
+        F.writeJSONDocument(INSTANCES_FILE, F.buildInstanceIndex(), "instances.json", writtenFiles, SELECTION.Structure)
+    end
     F.writeJSONDocument(WARNINGS_FILE, warnings, "warnings.json", writtenFiles, true)
 
     local totalElapsed = os.clock() - started
@@ -10872,7 +10982,8 @@ function F.run()
             Saved = recoveryState.Saved
         }, "recovery_status.json"))
     end
-    if writeDiagnostics then writeDiagnostics("Complete") end
+    if complete and manifestEncodeOk and manifestWriteOk then F.cleanupCompletedRecovery(writtenFiles, true) end
+    if writeDiagnostics then writeDiagnostics(complete and "Complete" or "Incomplete") end
     F.log("All exports finished, finalizing statistics")
     print("dump finished")
     print("DumpId:", currentDumpId)
@@ -10953,9 +11064,8 @@ if not runOk then
     end)
 
     pcall(function()
-        if runtimeTraceActive then
-            F.stopRuntimeTrace()
-        end
+        if runtimeTraceActive or runtimeHookState.Active then F.stopRuntimeTrace() end
+        F.Capture39.stop()
     end)
     pcall(function()
         F.scriptDiscovery.Active = false
