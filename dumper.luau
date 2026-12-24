@@ -11251,8 +11251,8 @@ function F.showSelectionWindow()
     local mobile = UserInputService.TouchEnabled and (not UserInputService.MouseEnabled or not UserInputService.KeyboardEnabled) or viewport.X < 700
     local width = mobile and math.min(410, math.max(250, math.floor(viewport.X * 0.90)))
         or math.min(458, math.max(260, viewport.X - 22))
-    local height = mobile and math.min(640, math.max(350, viewport.Y - 40))
-        or math.min(676, math.max(350, viewport.Y - 26))
+    local height = mobile and math.min(598, math.max(350, viewport.Y - 40))
+        or math.min(634, math.max(350, viewport.Y - 26))
     local compact = width < 355
 
     local backdrop = create("Frame", {
@@ -11284,29 +11284,26 @@ function F.showSelectionWindow()
 
     local header = create("Frame", {
         Name = "Header", BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(18, 16), Size = UDim2.new(1, -36, 0, 81), Active = true
+        Position = UDim2.fromOffset(18, 12), Size = UDim2.new(1, -36, 0, 62), Active = true
     }, panel)
     local brand = round(create("Frame", {
         BackgroundColor3 = Color3.fromRGB(43, 45, 51), BorderSizePixel = 0,
-        Position = UDim2.fromOffset(0, 5), Size = UDim2.fromOffset(46, 46)
+        Position = UDim2.fromOffset(0, 2), Size = UDim2.fromOffset(40, 40)
     }, header), 12)
     stroke(brand, Color3.fromRGB(101, 103, 114), 0.48)
     local brandIcon = icon(brand, "scan-search", 25, accent)
     brandIcon.Position = UDim2.new(0.5, -12.5, 0.5, -12.5)
     local headerTitle = label(header, "AVERYN", 20, lightText, Enum.Font.GothamBold)
-    headerTitle.Position = UDim2.fromOffset(60, 5)
+    headerTitle.Position = UDim2.fromOffset(54, 0)
     headerTitle.Size = UDim2.new(1, -107, 0, 27)
     local headerSubtitle = label(header, "D U M P E R   /   " .. string.format("%.1f", SCHEMA_VERSION), 10, subtleColor, Enum.Font.GothamMedium)
-    headerSubtitle.Position = UDim2.fromOffset(61, 30)
+    headerSubtitle.Position = UDim2.fromOffset(55, 22)
     headerSubtitle.Size = UDim2.new(1, -110, 0, 20)
-    local description = label(header, "Client inspection & runtime research", compact and 10 or 11, subtleColor)
-    description.Position = UDim2.fromOffset(1, 60)
-    description.Size = UDim2.new(1, -8, 0, 18)
 
     local closeButton = round(create("TextButton", {
         Name = "Close", Text = "", AutoButtonColor = false,
         BackgroundColor3 = Color3.fromRGB(32, 33, 37), BorderSizePixel = 0,
-        Position = UDim2.new(1, -31, 0, 3), Size = UDim2.fromOffset(31, 31)
+        Position = UDim2.new(1, -31, 0, 0), Size = UDim2.fromOffset(31, 31)
     }, header), 8)
     local closeIcon = icon(closeButton, "x", 16, subtleColor)
     closeIcon.Position = UDim2.new(0.5, -8, 0.5, -8)
@@ -11337,15 +11334,15 @@ function F.showSelectionWindow()
 
     create("Frame", {
         BackgroundColor3 = Color3.fromRGB(58, 60, 67), BackgroundTransparency = 0.45,
-        BorderSizePixel = 0, Position = UDim2.fromOffset(18, 104),
+        BorderSizePixel = 0, Position = UDim2.fromOffset(18, 84),
         Size = UDim2.new(1, -36, 0, 1)
     }, panel)
     local sectionLabel = label(panel, "CAPTURE MODULES", 10, Color3.fromRGB(181, 183, 191), Enum.Font.GothamBold)
-    sectionLabel.Position = UDim2.fromOffset(20, 114)
+    sectionLabel.Position = UDim2.fromOffset(20, 94)
     sectionLabel.Size = UDim2.new(1, -124, 0, 20)
     local countBadge = round(create("Frame", {
         Name = "SelectedCount", BackgroundColor3 = Color3.fromRGB(40, 42, 47),
-        BorderSizePixel = 0, Position = UDim2.new(1, -98, 0, 114),
+        BorderSizePixel = 0, Position = UDim2.new(1, -98, 0, 94),
         Size = UDim2.fromOffset(78, 21)
     }, panel), 7)
     local countLabel = label(countBadge, "0 / 9", 10, lightText, Enum.Font.GothamBold)
@@ -11356,8 +11353,8 @@ function F.showSelectionWindow()
         ScrollBarThickness = 3, ScrollBarImageColor3 = Color3.fromRGB(106, 108, 118),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         CanvasSize = UDim2.fromOffset(0, 0),
-        Position = UDim2.fromOffset(18, 143),
-        Size = UDim2.new(1, -36, 1, -288),
+        Position = UDim2.fromOffset(18, 123),
+        Size = UDim2.new(1, -36, 1, -246),
         ScrollingDirection = Enum.ScrollingDirection.Y,
         ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
     }, panel)
@@ -11632,8 +11629,8 @@ function F.showSelectionWindow()
 
     local footer = create("Frame", {
         Name = "Footer", BackgroundTransparency = 1,
-        Position = UDim2.new(0, 18, 1, -136),
-        Size = UDim2.new(1, -36, 0, 126)
+        Position = UDim2.new(0, 18, 1, -114),
+        Size = UDim2.new(1, -36, 0, 104)
     }, panel)
     create("Frame", {
         BackgroundColor3 = Color3.fromRGB(58, 60, 67), BackgroundTransparency = 0.5,
@@ -11659,7 +11656,7 @@ function F.showSelectionWindow()
         Name = "StartCapture", Text = "BEGIN CAPTURE", Font = Enum.Font.GothamBold,
         TextSize = 13, TextColor3 = Color3.fromRGB(21, 22, 26),
         BackgroundColor3 = accent, BorderSizePixel = 0,
-        Position = UDim2.fromOffset(0, 43), Size = UDim2.new(1, 0, 0, 43),
+        Position = UDim2.fromOffset(0, 40), Size = UDim2.new(1, 0, 0, 38),
         AutoButtonColor = false
     }, footer), 10)
     selectionStartButton = start
@@ -11672,15 +11669,15 @@ function F.showSelectionWindow()
         if not dumpRunning then tween(start, { BackgroundColor3 = accent }) end
     end)
     local statusIcon = icon(footer, "shield-check", 14, subtleColor)
-    statusIcon.Position = UDim2.fromOffset(1, 95)
+    statusIcon.Position = UDim2.fromOffset(1, 86)
     status = label(footer, "Select a module to begin", 10, subtleColor)
-    status.Position = UDim2.fromOffset(21, 91)
-    status.Size = UDim2.new(1, -24, 0, 23)
+    status.Position = UDim2.fromOffset(21, 84)
+    status.Size = UDim2.new(1, -24, 0, 18)
     status.TextTruncate = Enum.TextTruncate.AtEnd
     selectionStatus = status
     local progressTrack = round(create("Frame", {
         Name = "ActivityTrack", BackgroundColor3 = Color3.fromRGB(45, 47, 52),
-        BorderSizePixel = 0, Position = UDim2.fromOffset(0, 122),
+        BorderSizePixel = 0, Position = UDim2.fromOffset(0, 101),
         Size = UDim2.new(1, 0, 0, 3), ClipsDescendants = true,
         Visible = false
     }, footer), 2)
