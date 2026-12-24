@@ -205,11 +205,9 @@ local CONFIG = {
     StateIndexMaxPerBucket = 1500,
     DecompileModuleScripts = true,
     DecompileLocalScripts = true,
-    -- Applies to every Script with RunContext=Client, regardless of the game.
     CaptureClientRunContextScripts = true,
-    -- Preserve the existing ByteFall pipeline, but allow local decompile() as fallback.
     UseExecutorDecompilerFallback = true,
-    LocalDecompilerMaxScripts = 0, -- 0 means no arbitrary limit for accessible client scripts
+    LocalDecompilerMaxScripts = 0, -- — 0 = no fake limit, just grab every client script it can reach
     LocalDecompilerWorkers = 3,
     LocalDecompilerTimeout = 10,
     LocalDecompilerAbortAfterTimeouts = 4,
@@ -731,8 +729,7 @@ function F.safeIsA(object, className)
     return ok and result or false
 end
 
--- Class inheritance does not change per instance. Cache the result per Roblox class.
--- If ClassName was unreadable, do not share an unsafe cached result.
+-- — class inheritance is the same every time so i cache it per class, if ClassName fails tho dont reuse that result, could be wrong o.o
 local isaByClass = {}
 function F.classIsA(object, objectClass, targetClass)
     if objectClass == "Instance" and invalidClassObjects[object] then
@@ -884,8 +881,7 @@ function F.stableKey(value)
     return valueType .. ":" .. tostring(value)
 end
 
--- A portable comparison checksum: not cryptographic and not a security identifier.
--- Multiplication remains within the exact integer range of Luau's number type.
+-- — just a lil checksum for comparing stuff, not crypto or anything serious. kept the math small enough so luau doesnt lose precision
 function F.comparisonDigest(value)
     if type(value) ~= "string" then return nil end
     local h1, h2 = 0, 1
@@ -1597,9 +1593,7 @@ F.PROPERTY_GROUPS = {
     }
 }
 
--- Optional properties are always read under pcall.  Unsupported, protected and
--- newer engine properties are omitted without treating a version difference as
--- an error.  Existing property maps and output field names stay unchanged.
+-- — optional props always go thru pcall bc some just dont exist on older/newer versions. if it fails i skip it, not gonna treat that as a real error lol. also dont rename the output fields pls
 F.GUI_CLASSES = {
     ScreenGui = true, BillboardGui = true, SurfaceGui = true, Frame = true,
     CanvasGroup = true, ScrollingFrame = true, TextLabel = true,
@@ -1825,7 +1819,6 @@ function F.captureExtendedProperties(object, output, className)
         local ok, entries = pcall(function() return object:GetEntries() end)
         if ok and type(entries) == "table" then
             local count = #entries
-            -- All entries are preserved; avoid indexing an inaccessible table.
             local success, serialized = pcall(serializeValue, entries)
             if success then
                 output.Entries = serialized
@@ -1835,8 +1828,6 @@ function F.captureExtendedProperties(object, output, className)
     end
 end
 
--- Resource catalog based exclusively on Roblox class types. No names, effect
--- folders, asset IDs or game-specific paths are hardcoded.
 F.VISUAL_CLASSES = {
     Lighting = true, Workspace = true, Camera = true, Terrain = true,
     Sky = true, Atmosphere = true, Clouds = true,
@@ -2778,8 +2769,7 @@ function F.registerScript(object, id, name, className, parentId, path, propertie
     properties = properties or {}
     local existing = F.scriptDiscovery.ByObject[object]
     if existing then
-        -- An enumerator can see an object before the tree traversal reaches it.
-        -- Refresh metadata but never add the same script or queue entry twice.
+        -- — sometimes the enumerator finds it before the tree walk does, so refresh the info but dont add the same script twice pls
         existing.Name = name
         existing.Path = path
         existing.ParentId = parentId
@@ -3649,7 +3639,7 @@ function F.recordRemoteUsage(record)
     if #summary.Samples < REMOTE_USAGE_SAMPLE_LIMIT then
         summary.Samples[#summary.Samples + 1] = sample
     else
-        -- The final slot is a rolling latest sample; other slots preserve the first calls.
+        -- — last slot keeps getting overwritten w/ the newest sample, the others keep the first calls
         summary.Samples[REMOTE_USAGE_SAMPLE_LIMIT] = sample
     end
 end
@@ -3791,8 +3781,7 @@ local function researchToolDetails(tool)
     return details
 end
 
--- Optional research-only closure inspection. Nothing is hooked, called, or mutated.
--- Connections are inspected without invoking or replacing game callbacks.
+-- — closure research only, im not hooking/calling/changing anything here. just looking at connections, callbacks stay untouched
 function F.captureResearchConnections(object, signalName, phase)
     if not SELECTION.InteractionResearch or not SELECTION.ClosureResearch then return end
     if #interactionConnectionRecords >= CONFIG.InteractionMaxConnectionRecords then
@@ -4969,7 +4958,7 @@ function F.startRuntimeTrace()
                     return
                 end
 
-                -- Snapshot short-lived notifications before they are removed.
+                -- — grab these notifs fast bc they get removed super quick
                 if CONFIG.RuntimeTraceGui and F.GUI_CLASSES[F.safeClassName(object)] then
                     F.watchRuntimeGui(object, "Added")
                 end
@@ -5039,7 +5028,7 @@ function F.startRuntimeTrace()
         local visualOk, visualConnection = pcall(function()
             return game.DescendantAdded:Connect(function(object)
                 if not runtimeTraceActive or not F.isVisualAsset(object) then return end
-                -- Capture immediately: short-lived effects may be destroyed next frame.
+                -- — capture it rn, these effects might be gone next frame o.o
                 F.captureDynamicVisual(object, "OnAdded")
                 local delaySeconds = math.max(0, tonumber(CONFIG.VisualSecondPassDelay) or 0)
                 if delaySeconds > 0 then
@@ -5082,7 +5071,6 @@ function F.startRuntimeTrace()
         end)
     end
 
-    -- The snapshot has already finished. Registration is bounded by the live deadline.
     task.spawn(F.primeRuntimeObservers)
 
     if LocalPlayer then
@@ -5377,8 +5365,7 @@ dumpNode = function(object, parentId, context)
 
     classCounts[className] = (classCounts[className] or 0) + 1
 
-    -- A filtered export needs full data for selected classes, but its
-    -- ancestor-only nodes do not need expensive visual/physics property reads.
+    -- — filtered exports still need full data for the classes picked, but ancestor-only nodes dont need the expensive visual/physics reads tbh
     local isValue = SELECTION.Values and F.classIsA(object, className, "ValueBase")
     local isVisual = SELECTION.Visuals and F.isVisualAsset(object, className)
     local isRemote = REMOTE_BUCKETS[className] ~= nil
@@ -6092,7 +6079,7 @@ function F.selectOutputFolder()
             return false, "unable to find an unused dump folder"
         end
     else
-        -- Without isfolder, never risk silently overwriting an existing dump.
+        -- — no isfolder = dont risk overwriting someones old dump by accident :c
         local ok, guid = pcall(function() return HttpService:GenerateGUID(false) end)
         if not ok then return false, "isfolder unavailable and could not generate a unique fallback name" end
         chosen = base .. "_" .. tostring(guid):gsub("%-", "")
@@ -6164,8 +6151,7 @@ function F.writeSafe(path, contents)
     return true
 end
 
--- Persistent raw bytecode also protects against a decompiler timeout and a
--- script that is destroyed before its queued worker can run.
+-- — saving raw bytecode first helps if decompiler times out, or if the script gets deleted before its worker even runs
 function F.cacheScriptBytecode(object, record, bytecode)
     if not record or type(bytecode) ~= "string" or bytecode == "" then return false end
     if record.Bytecode and record.Bytecode.File then return true end
@@ -6183,7 +6169,7 @@ function F.cacheScriptBytecode(object, record, bytecode)
         return false
     end
     record.Bytecode = { File = path, Bytes = #bytecode }
-    -- Some executors provide writefile but not readfile.
+    -- — some executors have writefile but no readfile btw, annoying lol
     if type(readfile) ~= "function" then
         discovery.BytecodeInMemory[object] = bytecode
     end
@@ -6199,7 +6185,7 @@ function F.captureEarlyScriptBytecode(object, record)
     if record.Bytecode and record.Bytecode.File then return end
     local ok, bytecode = pcall(getscriptbytecode, object)
     if ok and type(bytecode) == "string" and #bytecode > 0 then
-        -- Capture synchronously, before the engine can remove a transient script.
+        -- — do it sync rn before the engine deletes the transient script
         F.cacheScriptBytecode(object, record, bytecode)
     end
 end
@@ -6264,7 +6250,7 @@ function F.scanScriptProviders(phase)
                                 F.discoverScript(object, name, true)
                                 stat.Found = stat.Found + 1
                             elseif name == "getnilinstances" then
-                                -- A nil-parent Actor / Model can own still-accessible scripts.
+                                -- — nil-parent Actor/Model can still have scripts we can reach, dont skip those
                                 local class = F.safeClassName(object)
                                 if class == "Actor" or class == "Model" or class == "Folder"
                                     or class == "Tool" or class == "ScreenGui" then
@@ -6716,7 +6702,6 @@ end
 function F.finishAvatarInspection()
     if not F.avatarInspection.Active then return end
     F.avatarInspection.Active = false
-    -- Preserve the last observed snapshot rather than sampling after the runtime deadline.
     for _, connection in ipairs(F.avatarInspection.Connections) do
         pcall(function() connection:Disconnect() end)
     end
@@ -6772,7 +6757,7 @@ function F.V38.addEvent(kind, object, details)
         if #r.RecentEffects > 150 then table.remove(r.RecentEffects, 1) end
         F.V38.trackEffectCorrelation(row)
     end
-    -- Capture archive already stores V38 records; do not duplicate them in recovery.
+    -- — v38 stuff is already in capture archive, dont duplicate it in recovery too
 end
 
 function F.V38.connect(signal, callback, owner)
@@ -7192,7 +7177,7 @@ function F.V38.watchVisual(object, className)
                     or "ParticlePropertyChanged", object, { Property = prop, Value = value })
             end)
         end
-        -- ParticleEmitter:Emit(count) has no passive event; do not falsely report emitted particles.
+        -- — Emit() doesnt fire a passive event so idk how we'd rlly know, dont fake particle counts pls
     elseif className == "Beam" or className == "Trail" then
         F.V38.propertySignal(object, "Enabled", function()
             local active = F.avatarRead(object, "Enabled")
@@ -7630,7 +7615,7 @@ function F.V38.watchCallbacks(object, className)
             CallbackProperty = property, ArgumentShape = F.V38.inferPacked(args),
             Arguments = F.serializePackedRuntimeValues(args)
         })
-        -- Calling original directly preserves errors and yielding behavior of its callback.
+        -- — call original directly so errors/yielding behave like the actual callback would
         local returns = table.pack(original(...))
         F.V38.addEvent("CallbackReturned", object, {
             CallbackProperty = property, Returns = F.serializePackedRuntimeValues(returns)
@@ -8364,8 +8349,6 @@ function F.requestByteFall(bytecode)
     return false, nil, lastStatus, lastError, maxAttempts
 end
 
--- Best-effort local fallback. Does not call or mutate any game function.
--- Executors without decompile() keep the original ByteFall behavior.
 function F.tryExecutorDecompiler(object, guard, bytecodeBytes, bytecodeDigest)
     if not CONFIG.UseExecutorDecompilerFallback or not capabilities.decompile then
         return nil, "executor decompile() unavailable"
@@ -8377,7 +8360,7 @@ function F.tryExecutorDecompiler(object, guard, bytecodeBytes, bytecodeDigest)
     if not ok or type(source) ~= "string" or source == "" then
         return nil, F.compactDecompilerError(ok and "decompile() returned no source" or source)
     end
-    -- Some executor APIs return error text instead of raising an exception.
+    -- — some executor apis return the error as text instead of actually erroring, mb check both idk :/
     local prefix = source:sub(1, 200):lower()
     if prefix:match("^%s*decompilation failed") or prefix:match("^%s*decompile failed") then
         return nil, F.compactDecompilerError(source)
@@ -8433,7 +8416,6 @@ function F.buildModuleDecompileResult(entry, guard)
 
     local bytecodeBytes = #bytecode
     local bytecodeDigest = SELECTION.InteractionResearch and F.comparisonDigest(bytecode) or nil
-    -- Persist before the external request; a timeout must not discard the raw code.
     F.cacheScriptBytecode(object, record, bytecode)
     F.scriptDiscovery.BytecodeInMemory[object] = nil
     local success, source, statusCode, requestError, attempts
@@ -8595,8 +8577,6 @@ function F.clientScriptSourcePath(record)
     local safeName = F.sanitizeFileComponent(record and record.Name or "LocalScript")
     local id = record and record.Id or 0
     local folder = currentClientSourcesFolder or CLIENT_SOURCES_FOLDER
-    -- The ID guarantees uniqueness even when multiple scripts share a name.
-    -- Record.ClassName remains available in scripts.json to identify the source type.
     return string.format("%s/%06d_%s.luau", folder, id, safeName)
 end
 
@@ -8966,8 +8946,6 @@ function F.decompileQueuedModules(scriptsDocument)
     F.releaseTemporaryMemory()
 end
 
--- Universal completeness report. It distinguishes unavailable server source,
--- unsupported executor APIs, decompiler failures and successfully captured code.
 function F.buildSourceCoverageDocument()
     local rows, counts = {}, {
         Total = 0, ClientExecutable = 0, RunContextClient = 0,
@@ -9417,7 +9395,6 @@ function F.finishRuntimeTraceAfterSnapshot()
     C.deadline = runtimeStartedAt + postSeconds
     F.log(string.format("Runtime capture: %gs after static snapshot", postSeconds))
     if postSeconds > 0 then
-        -- Stop acquisition at the configured deadline, independently of archive draining.
         task.delay(postSeconds, function()
             runtimeTraceActive = false
             runtimeHookState.Active = false
@@ -9547,7 +9524,6 @@ end
 local activeRegistry
 local activeRegistryToken
 
--- Read-only, client-visible capture. No forced streaming, preloading or asset permission bypass.
 F.Capture39 = {}
 function F.installCapture39()
     local C = F.Capture39
@@ -9578,7 +9554,6 @@ function F.installCapture39()
         for k in pairs(b) do if a[k]==nil then return false end end
         return true
     end
-    -- Existing UI choices are the only source of capture policy.
     function C.makePolicy(selection)
         local structure=selection.Structure==true
         local visuals=selection.Visuals==true
@@ -9596,7 +9571,6 @@ function F.installCapture39()
             Players=players, Visuals=visuals,
             Enabled=structure or visuals or players or runtime or gui or values}
     end
-    -- Fast class rejection precedes identifiers, properties, serialization and connections.
     local function classify(o,initial)
         local p=C.policy; local cl=o.ClassName
         local anim=p.Animations and (cl=='Animation' or cl=='Animator' or cl=='Humanoid' or cl=='HumanoidDescription')
@@ -9621,7 +9595,7 @@ function F.installCapture39()
         return {Class=cl, Animation=anim, Audio=audio, Gui=gui, Assets=assets, Part=part, Constraint=constraint, Joint=joint, Input=input, State=states, Lifecycle=life}
     end
     C.classify=classify
-    -- Budget cooperative scans using measured frame duration. Event callbacks do not yield.
+    -- — scans budget themselves by actual frame time, event callbacks dont yield btw
     local function frameBudget()
         local dt=C.frameSeconds or 1/60
         if dt>1/25 then return 0.0015 end
@@ -9768,7 +9742,6 @@ function F.installCapture39()
         connect(t,'DidLoop',function() a.loops+=1; emit('playback',{Event='Loop',PlaybackId=a.playback,State=trackState(t,h)}) end,a.connections)
         connect(t,'Stopped',function() emit('playback',{Event='Stopped',PlaybackId=a.playback,State=trackState(t,h)}); a.fastUntil=now()+0.7; a.stopped=now() end,a.connections)
         connect(t,'Ended',function() finishTrack(t,'Ended') end,a.connections)
-        -- Also works in snapshot-only modes, without requiring the legacy runtime observer.
         F.V38.discoverAnimationMarkers(t,function(event,details) emit('playback',{Event=event,PlaybackId=a.playback,Details=details,State=trackState(t,h)}) end)
     end
     local descriptionKeys={'ClimbAnimation','FallAnimation','IdleAnimation','JumpAnimation','MoodAnimation','RunAnimation','SwimAnimation','WalkAnimation'}
@@ -10468,7 +10441,6 @@ function F.run()
     local pathStats = F.buildPathStats(instanceIndex)
 
     checkpointStage("prepare_instances")
-    -- The final identity index is exported once, after dynamic discovery.
 
     checkpointStage("build_state_index")
     local stateDocument = F.buildStateIndex(instanceIndex)
@@ -10483,9 +10455,8 @@ function F.run()
     stateDocument = nil
     instanceIndex = nil
 
-    -- Resolve early references now and retain the identity index through the post-snapshot window.
+    -- — resolve the early refs now and keep the index alive thru the post-snapshot window
     F.backfillRuntimeIds()
-    -- Retain identity metadata until the dynamic capture is exported.
     F.releaseTemporaryMemory()
 
     checkpointStage("write_static_indexes")
