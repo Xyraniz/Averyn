@@ -29,7 +29,7 @@ local selectionCaptureFinished
 local selectedSnapshotNodes
 local dumpRunning = false
 local SCHEMA_NAME = "Averyn.GameStructureDump"
-local SCHEMA_VERSION = 4.0
+local SCHEMA_VERSION = 4.1
 
 local META_FILE = OUTPUT_FOLDER .. "/meta.json"
 local TREE_FILE = OUTPUT_FOLDER .. "/structure.txt"
@@ -1636,6 +1636,20 @@ F.GUI_PROPERTY_GROUPS = {
     }
 }
 
+-- Listas de propiedades compartidas por F.EXTRA_CLASS_PROPERTIES y F.VISUAL_PROPERTIES.
+F.CAPTURE_PROPERTIES = {
+    Atmosphere = { "Color", "Decay", "Density", "Glare", "Haze", "Offset" },
+    Clouds = { "Color", "Cover", "Density", "Enabled" },
+    BloomEffect = { "Enabled", "Intensity", "Size", "Threshold" },
+    BlurEffect = { "Enabled", "Size" },
+    ColorCorrectionEffect = { "Enabled", "Brightness", "Contrast", "Saturation", "TintColor" },
+    DepthOfFieldEffect = { "Enabled", "FarIntensity", "FocusDistance", "InFocusRadius", "NearIntensity" },
+    SunRaysEffect = { "Enabled", "Intensity", "Spread" },
+    ColorGradingEffect = { "Enabled", "TonemapperPreset" },
+    ForceField = { "Visible" },
+    VideoFrame = { "Video", "Looped", "Playing", "Volume", "TimePosition", "TimeLength", "IsLoaded", "ResampleMode" },
+}
+
 F.EXTRA_CLASS_PROPERTIES = {
     ScreenGui = { "Enabled", "DisplayOrder", "IgnoreGuiInset", "ResetOnSpawn", "ZIndexBehavior", "ScreenInsets", "ClipToDeviceSafeArea", "SafeAreaCompatibility", "OnTopOfCoreBlur" },
     BillboardGui = { "Enabled", "Adornee", "AlwaysOnTop", "Brightness", "LightInfluence", "MaxDistance", "Size", "SizeOffset", "StudsOffset", "StudsOffsetWorldSpace", "ExtentsOffset", "ExtentsOffsetWorldSpace", "PlayerToHideFrom", "ClipsDescendants", "Active", "ZIndexBehavior", "ResetOnSpawn" },
@@ -1646,7 +1660,7 @@ F.EXTRA_CLASS_PROPERTIES = {
     TextBox = { "PlaceholderText", "PlaceholderColor3", "ClearTextOnFocus", "MultiLine", "TextEditable", "ShowNativeInput", "CursorPosition", "SelectionStart", "TextInputType", "ReturnKeyType" },
     ImageButton = { "HoverImage", "PressedImage" },
     ViewportFrame = { "CurrentCamera", "Ambient", "LightColor", "LightDirection", "ImageColor3", "ImageTransparency", "IsMirrored" },
-    VideoFrame = { "Video", "Looped", "Playing", "Volume", "TimePosition", "TimeLength", "IsLoaded", "ResampleMode" },
+    VideoFrame = F.CAPTURE_PROPERTIES.VideoFrame,
     UIListLayout = { "Padding", "FillDirection", "HorizontalAlignment", "VerticalAlignment", "SortOrder", "Wraps", "HorizontalFlex", "VerticalFlex", "ItemLineAlignment", "AbsoluteContentSize" },
     UIGridLayout = { "CellSize", "CellPadding", "FillDirection", "FillDirectionMaxCells", "HorizontalAlignment", "VerticalAlignment", "SortOrder", "StartCorner", "AbsoluteContentSize" },
     UITableLayout = { "FillEmptySpaceColumns", "FillEmptySpaceRows", "MajorAxis", "Padding", "AbsoluteContentSize" },
@@ -1669,15 +1683,15 @@ F.EXTRA_CLASS_PROPERTIES = {
     Workspace = { "CurrentCamera", "Gravity", "FallenPartsDestroyHeight", "StreamingEnabled", "StreamingMinRadius", "StreamingTargetRadius", "StreamingIntegrityMode", "GlobalWind", "DistributedGameTime", "Terrain", "AirDensity", "Retargeting" },
     Terrain = { "WaterColor", "WaterReflectance", "WaterTransparency", "WaterWaveSize", "WaterWaveSpeed", "Decoration", "GrassLength", "MaxExtents", "MaterialColors" },
     Sky = { "SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp", "SunTextureId", "MoonTextureId", "SunAngularSize", "MoonAngularSize", "StarCount", "CelestialBodiesShown" },
-    Atmosphere = { "Color", "Decay", "Density", "Glare", "Haze", "Offset" },
-    Clouds = { "Color", "Cover", "Density", "Enabled" },
-    BloomEffect = { "Enabled", "Intensity", "Size", "Threshold" },
-    BlurEffect = { "Enabled", "Size" },
-    ColorCorrectionEffect = { "Enabled", "Brightness", "Contrast", "Saturation", "TintColor" },
-    DepthOfFieldEffect = { "Enabled", "FarIntensity", "FocusDistance", "InFocusRadius", "NearIntensity" },
-    SunRaysEffect = { "Enabled", "Intensity", "Spread" },
-    ColorGradingEffect = { "Enabled", "TonemapperPreset" },
-    ForceField = { "Visible" },
+    Atmosphere = F.CAPTURE_PROPERTIES.Atmosphere,
+    Clouds = F.CAPTURE_PROPERTIES.Clouds,
+    BloomEffect = F.CAPTURE_PROPERTIES.BloomEffect,
+    BlurEffect = F.CAPTURE_PROPERTIES.BlurEffect,
+    ColorCorrectionEffect = F.CAPTURE_PROPERTIES.ColorCorrectionEffect,
+    DepthOfFieldEffect = F.CAPTURE_PROPERTIES.DepthOfFieldEffect,
+    SunRaysEffect = F.CAPTURE_PROPERTIES.SunRaysEffect,
+    ColorGradingEffect = F.CAPTURE_PROPERTIES.ColorGradingEffect,
+    ForceField = F.CAPTURE_PROPERTIES.ForceField,
     Highlight = { "Adornee", "Enabled", "DepthMode", "FillColor", "FillTransparency", "OutlineColor", "OutlineTransparency" },
     ProximityPrompt = { "ActionText", "ObjectText", "Enabled", "Exclusivity", "Style", "HoldDuration", "MaxActivationDistance", "RequiresLineOfSight", "ClickablePrompt", "KeyboardKeyCode", "GamepadKeyCode", "UIOffset" },
     ClickDetector = { "MaxActivationDistance", "CursorIcon" },
@@ -1944,16 +1958,16 @@ F.VISUAL_PROPERTIES = {
         "SunTextureId", "MoonTextureId", "SunAngularSize", "MoonAngularSize",
         "StarCount", "CelestialBodiesShown"
     },
-    Atmosphere = { "Color", "Decay", "Density", "Glare", "Haze", "Offset" },
-    Clouds = { "Color", "Cover", "Density", "Enabled" },
-    BloomEffect = { "Enabled", "Intensity", "Size", "Threshold" },
-    BlurEffect = { "Enabled", "Size" },
-    ColorCorrectionEffect = { "Enabled", "Brightness", "Contrast", "Saturation", "TintColor" },
-    DepthOfFieldEffect = { "Enabled", "FarIntensity", "FocusDistance", "InFocusRadius", "NearIntensity" },
-    SunRaysEffect = { "Enabled", "Intensity", "Spread" },
-    ColorGradingEffect = { "Enabled", "TonemapperPreset" },
-    ForceField = { "Visible" },
-    VideoFrame = { "Video", "Looped", "Playing", "Volume", "TimePosition", "TimeLength", "IsLoaded", "ResampleMode" },
+    Atmosphere = F.CAPTURE_PROPERTIES.Atmosphere,
+    Clouds = F.CAPTURE_PROPERTIES.Clouds,
+    BloomEffect = F.CAPTURE_PROPERTIES.BloomEffect,
+    BlurEffect = F.CAPTURE_PROPERTIES.BlurEffect,
+    ColorCorrectionEffect = F.CAPTURE_PROPERTIES.ColorCorrectionEffect,
+    DepthOfFieldEffect = F.CAPTURE_PROPERTIES.DepthOfFieldEffect,
+    SunRaysEffect = F.CAPTURE_PROPERTIES.SunRaysEffect,
+    ColorGradingEffect = F.CAPTURE_PROPERTIES.ColorGradingEffect,
+    ForceField = F.CAPTURE_PROPERTIES.ForceField,
+    VideoFrame = F.CAPTURE_PROPERTIES.VideoFrame,
     Beam = {
         "Attachment0", "Attachment1", "Texture", "TextureLength", "TextureMode",
         "TextureSpeed", "Color", "Transparency", "Width0", "Width1", "CurveSize0",
@@ -4029,6 +4043,14 @@ function F.watchResearchRemote(remote)
     if okAncestry and ancestryConnection then runtimeConnections[#runtimeConnections + 1] = ancestryConnection end
 end
 
+function F.trackRuntimeConnection(connectionOk, connection, label, object)
+    if connectionOk and connection then
+        table.insert(runtimeConnections, connection)
+    else
+        F.recordWarning(label, object, connection)
+    end
+end
+
 function F.watchRuntimeRemote(object, id, name, className, path)
     F.watchResearchRemote(object)
     if not CONFIG.RuntimeTrace or not runtimeTraceActive or not CONFIG.RuntimeTraceIncomingRemotes then
@@ -4082,11 +4104,7 @@ function F.watchRuntimeRemote(object, id, name, className, path)
         end)
     end)
 
-    if connectionOk and connection then
-        table.insert(runtimeConnections, connection)
-    else
-        F.recordWarning("RuntimeRemoteTrace", object, connection)
-    end
+    F.trackRuntimeConnection(connectionOk, connection, "RuntimeRemoteTrace", object)
 end
 
 function F.installOutgoingRemoteHook()
@@ -4309,11 +4327,7 @@ function F.watchRuntimeAttributes(object, id, name, className, path, attributes)
         end)
     end)
 
-    if connectionOk and connection then
-        table.insert(runtimeConnections, connection)
-    else
-        F.recordWarning("RuntimeAttributeTrace", object, connection)
-    end
+    F.trackRuntimeConnection(connectionOk, connection, "RuntimeAttributeTrace", object)
 end
 
 function F.watchRuntimeValue(object, id, name, className, path)
@@ -4420,11 +4434,7 @@ function F.watchRuntimeValue(object, id, name, className, path)
         end)
     end)
 
-    if connectionOk and connection then
-        table.insert(runtimeConnections, connection)
-    else
-        F.recordWarning("RuntimeValueTrace", object, connection)
-    end
+    F.trackRuntimeConnection(connectionOk, connection, "RuntimeValueTrace", object)
 end
 
 function F.disconnectConnections(connections)
@@ -4449,8 +4459,7 @@ function F.appendRuntimeCharacterRecord(eventName, object, details)
         Details = details
     }
 
-    table.insert(runtimeCharacterRecords, record)
-    if journalRecord then journalRecord("Runtime", { Kind = "Character", Data = record }) end
+    F.storeRuntimeCharacterRecord(record)
 
     F.appendRuntimeTimeline({
         Time = record.Time,
@@ -4502,34 +4511,7 @@ function F.watchCharacterObject(object)
             "Sit"
         }
 
-        for _, property in ipairs(humanoidProperties) do
-            local ok, signal = pcall(function()
-                return object:GetPropertyChangedSignal(property)
-            end)
-
-            if ok and signal then
-                local connected, connection = pcall(function()
-                    return signal:Connect(function()
-                        if not runtimeTraceActive then
-                            return
-                        end
-
-                        F.appendRuntimeCharacterRecord(
-                            "HumanoidPropertyChanged",
-                            object,
-                            {
-                                Property = property,
-                                Value = F.readRuntimeProperty(object, property)
-                            }
-                        )
-                    end)
-                end)
-
-                if connected and connection then
-                    table.insert(runtimeCharacterConnections, connection)
-                end
-            end
-        end
+        F.watchCharacterPropertyChanges(object, humanoidProperties, "HumanoidPropertyChanged")
 
         local stateOk, stateConnection = pcall(function()
             return object.StateChanged:Connect(function(oldState, newState)
@@ -4552,34 +4534,7 @@ function F.watchCharacterObject(object)
             table.insert(runtimeCharacterConnections, stateConnection)
         end
     elseif F.safeIsA(object, "BasePart") and F.safeName(object) == "HumanoidRootPart" then
-        for _, property in ipairs({ "Anchored", "CanCollide", "Massless" }) do
-            local ok, signal = pcall(function()
-                return object:GetPropertyChangedSignal(property)
-            end)
-
-            if ok and signal then
-                local connected, connection = pcall(function()
-                    return signal:Connect(function()
-                        if not runtimeTraceActive then
-                            return
-                        end
-
-                        F.appendRuntimeCharacterRecord(
-                            "RootPropertyChanged",
-                            object,
-                            {
-                                Property = property,
-                                Value = F.readRuntimeProperty(object, property)
-                            }
-                        )
-                    end)
-                end)
-
-                if connected and connection then
-                    table.insert(runtimeCharacterConnections, connection)
-                end
-            end
-        end
+        F.watchCharacterPropertyChanges(object, { "Anchored", "CanCollide", "Massless" }, "RootPropertyChanged")
     end
 end
 
@@ -4710,8 +4665,7 @@ function F.sampleLocalCharacter()
         }
     end
 
-    table.insert(runtimeCharacterRecords, record)
-    if journalRecord then journalRecord("Runtime", { Kind = "Character", Data = record }) end
+    F.storeRuntimeCharacterRecord(record)
 
     F.appendRuntimeTimeline({
         Time = record.Time,
@@ -6710,7 +6664,7 @@ function F.finishAvatarInspection()
 end
 
 F.V38 = {
-    SchemaVersion = 4.0,
+    SchemaVersion = SCHEMA_VERSION,
     Events = {}, EventOmitted = 0, Connections = {},
     Observed = setmetatable({}, { __mode = "k" }), ObservedCount = 0,
     TagWatch = {}, TagEventCount = 0,
@@ -8458,6 +8412,35 @@ function F.buildModuleDecompileResult(entry, guard)
     }
 end
 
+-- Registro de decompilación exitosa; los campos son idénticos para módulos y LocalScripts.
+function F.decompileSuccessRecord(record, result, path)
+    return {
+        Status = "Success",
+        File = path,
+        HttpStatus = result.HttpStatus,
+        Attempts = result.Attempts,
+        Method = result.Method,
+        BytecodeBytes = result.BytecodeBytes,
+        BytecodeDigest = result.BytecodeDigest,
+        BytecodeFile = record.Bytecode and record.Bytecode.File or nil,
+        SourceDigest = result.SourceDigest,
+        SourceBytes = result.SourceBytes
+    }
+end
+
+-- Campos comunes de un registro de decompilación fallida. El llamador asigna Reason.
+function F.decompileFailureRecord(record, result)
+    return {
+        Status = result.Status or "Failed",
+        HttpStatus = result.HttpStatus,
+        Attempts = result.Attempts,
+        Method = result.Method,
+        BytecodeBytes = result.BytecodeBytes,
+        BytecodeDigest = result.BytecodeDigest,
+        BytecodeFile = record.Bytecode and record.Bytecode.File or nil
+    }
+end
+
 function F.applyModuleDecompileResult(entry, result)
     local object = entry and entry.Object or nil
     local record = entry and entry.Record or nil
@@ -8480,16 +8463,9 @@ function F.applyModuleDecompileResult(entry, result)
     moduleDecompileStats.BytecodeBytes = moduleDecompileStats.BytecodeBytes + bytecodeBytes
 
     if result.Status ~= "Success" then
-        record.Decompile = {
-            Status = result.Status or "Failed",
-            HttpStatus = result.HttpStatus,
-            Attempts = result.Attempts,
-            Method = result.Method,
-            BytecodeBytes = result.BytecodeBytes,
-            BytecodeDigest = result.BytecodeDigest,
-            BytecodeFile = record.Bytecode and record.Bytecode.File or nil,
-            Reason = result.Reason
-        }
+        local failure = F.decompileFailureRecord(record, result)
+        failure.Reason = result.Reason
+        record.Decompile = failure
         moduleDecompileStats.Failed = moduleDecompileStats.Failed + 1
         F.recordWarning("ModuleDecompile", object, result.Reason or "module decompilation failed")
         return
@@ -8511,18 +8487,7 @@ function F.applyModuleDecompileResult(entry, result)
         return
     end
 
-    record.Decompile = {
-        Status = "Success",
-        File = path,
-        HttpStatus = result.HttpStatus,
-        Attempts = result.Attempts,
-        Method = result.Method,
-        BytecodeBytes = result.BytecodeBytes,
-        BytecodeDigest = result.BytecodeDigest,
-        BytecodeFile = record.Bytecode and record.Bytecode.File or nil,
-        SourceDigest = result.SourceDigest,
-        SourceBytes = result.SourceBytes
-    }
+    record.Decompile = F.decompileSuccessRecord(record, result, path)
     F.scanSourceReferences(source, record, path)
     F.V38.scanSource(source, record, path)
 
@@ -8594,16 +8559,9 @@ function F.applyClientDecompileResult(entry, result)
     clientDecompileStats.BytecodeBytes = clientDecompileStats.BytecodeBytes + bytecodeBytes
 
     if result.Status ~= "Success" then
-        record.Decompile = {
-            Status = result.Status or "Failed",
-            HttpStatus = result.HttpStatus,
-            Attempts = result.Attempts,
-            Method = result.Method,
-            BytecodeBytes = result.BytecodeBytes,
-            BytecodeDigest = result.BytecodeDigest,
-            BytecodeFile = record.Bytecode and record.Bytecode.File or nil,
-            Reason = result.Reason or "client decompilation failed"
-        }
+        local failure = F.decompileFailureRecord(record, result)
+        failure.Reason = result.Reason or "client decompilation failed"
+        record.Decompile = failure
         clientDecompileStats.Failed = clientDecompileStats.Failed + 1
         if record.ClassName == "Script" then
             clientDecompileStats.RunContextClientFailed = clientDecompileStats.RunContextClientFailed + 1
@@ -8629,18 +8587,7 @@ function F.applyClientDecompileResult(entry, result)
         return
     end
 
-    record.Decompile = {
-        Status = "Success",
-        File = path,
-        HttpStatus = result.HttpStatus,
-        Attempts = result.Attempts,
-        Method = result.Method,
-        BytecodeBytes = result.BytecodeBytes,
-        BytecodeDigest = result.BytecodeDigest,
-        BytecodeFile = record.Bytecode and record.Bytecode.File or nil,
-        SourceDigest = result.SourceDigest,
-        SourceBytes = result.SourceBytes
-    }
+    record.Decompile = F.decompileSuccessRecord(record, result, path)
     F.scanSourceReferences(result.Source, record, path)
     F.V38.scanSource(result.Source, record, path)
     clientDecompileStats.Succeeded = clientDecompileStats.Succeeded + 1
@@ -8667,6 +8614,58 @@ function F.markClientScriptsSkipped(reason, startIndex, countAsAborted)
             end
         end
     end
+end
+
+-- Pool de workers compartido por la cola de LocalScripts y la de módulos.
+-- queue: array de entradas; total: cuántas procesar; stats: tabla con Attempted.
+-- options: workerCount, timeoutSeconds, abortAfter, apply(entry, result),
+-- onTimeout(entry, errorText), onProgress(completed), onCheckpoint(completed), onWorkerError(err).
+function F.runDecompileQueue(queue, total, stats, options)
+    local state = {nextIndex = 0, completed = 0, activeWorkers = 0, timeouts = 0, abortRequested = false}
+    for _ = 1, options.workerCount do
+        state.activeWorkers = state.activeWorkers + 1
+        task.spawn(function()
+            local workerOk, workerError = pcall(function()
+                while not state.abortRequested do
+                    state.nextIndex = state.nextIndex + 1
+                    local index = state.nextIndex
+                    if index > total then
+                        break
+                    end
+                    local entry = queue[index]
+                    stats.Attempted = stats.Attempted + 1
+                    local finished, result, errorText = F.runModuleDecompileWithTimeout(entry, options.timeoutSeconds)
+                    if not finished then
+                        state.timeouts = state.timeouts + 1
+                        options.onTimeout(entry, errorText)
+                        if state.timeouts >= options.abortAfter then
+                            state.abortRequested = true
+                        end
+                    elseif errorText then
+                        options.apply(entry, {
+                            Status = "Failed",
+                            Reason = F.compactDecompilerError(errorText)
+                        })
+                    else
+                        options.apply(entry, result)
+                    end
+                    state.completed = state.completed + 1
+                    options.onProgress(state.completed)
+                    options.onCheckpoint(state.completed)
+                    task.wait()
+                end
+            end)
+            if not workerOk then
+                options.onWorkerError(workerError)
+                state.abortRequested = true
+            end
+            state.activeWorkers = state.activeWorkers - 1
+        end)
+    end
+    while state.activeWorkers > 0 do
+        task.wait(0.05)
+    end
+    return state
 end
 
 function F.decompileQueuedClientScripts(scriptsDocument)
@@ -8714,85 +8713,49 @@ function F.decompileQueuedClientScripts(scriptsDocument)
         return
     end
 
-    local nextIndex, completed, activeWorkers = 0, 0, 0
-    local timeouts, abortRequested = 0, false
     local workerCount = math.max(1, math.min(total, math.floor(tonumber(CONFIG.LocalDecompilerWorkers) or 2)))
     local timeoutSeconds = math.max(0.1, tonumber(CONFIG.LocalDecompilerTimeout) or 10)
     local abortAfter = math.max(1, math.floor(tonumber(CONFIG.LocalDecompilerAbortAfterTimeouts) or 4))
     F.log("LocalScript decompile candidates:", total, "workers:", workerCount)
 
-    for _ = 1, workerCount do
-        activeWorkers = activeWorkers + 1
-        task.spawn(function()
-            local ok, err = pcall(function()
-                while not abortRequested do
-                    nextIndex = nextIndex + 1
-                    local index = nextIndex
-                    if index > total then
-                        break
-                    end
-                    local entry = clientScriptQueue[index]
-                    clientDecompileStats.Attempted = clientDecompileStats.Attempted + 1
-                    local finished, result, errorText = F.runModuleDecompileWithTimeout(entry, timeoutSeconds)
-                    if not finished then
-                        local record = entry.Record
-                        record.Decompile = {Status = "TimedOut", Reason = F.compactDecompilerError(errorText),
-                            BytecodeFile = record.Bytecode and record.Bytecode.File or nil}
-                        clientDecompileStats.Failed = clientDecompileStats.Failed + 1
-                        if record.ClassName == "Script" then
-                            clientDecompileStats.RunContextClientFailed = clientDecompileStats.RunContextClientFailed + 1
-                        end
-                        clientDecompileStats.TimedOut = clientDecompileStats.TimedOut + 1
-                        timeouts = timeouts + 1
-                        F.recordWarning("LocalScriptDecompileTimeout", entry.Object, errorText)
-                        if timeouts >= abortAfter then
-                            abortRequested = true
-                        end
-                    elseif errorText then
-                        F.applyClientDecompileResult(entry, {
-                            Status = "Failed",
-                            Reason = F.compactDecompilerError(errorText)
-                        })
-                    else
-                        F.applyClientDecompileResult(entry, result)
-                    end
-                    completed = completed + 1
-                    if completed % 10 == 0 or completed == total then
-                        F.log("LocalScripts decompiled:", completed, "/", total,
-                            "success:", clientDecompileStats.Succeeded, "failed:", clientDecompileStats.Failed)
-                    end
-                    if scriptsDocument and completed % 75 == 0 then
-                        pcall(function()
-                            F.writeJSONDocument(SCRIPTS_FILE, scriptsDocument, "scripts_local_checkpoint.json", nil, false)
-                            checkpointStage("decompile_localscripts")
-                        end)
-                    end
-                    task.wait()
-                end
-            end)
-            if not ok then
-                F.recordWarning("LocalScriptDecompileWorker", nil, tostring(err))
-                abortRequested = true
+    local state = F.runDecompileQueue(clientScriptQueue, total, clientDecompileStats, {
+        workerCount = workerCount,
+        timeoutSeconds = timeoutSeconds,
+        abortAfter = abortAfter,
+        apply = F.applyClientDecompileResult,
+        onTimeout = function(entry, errorText)
+            local record = entry.Record
+            record.Decompile = {Status = "TimedOut", Reason = F.compactDecompilerError(errorText),
+                BytecodeFile = record.Bytecode and record.Bytecode.File or nil}
+            clientDecompileStats.Failed = clientDecompileStats.Failed + 1
+            if record.ClassName == "Script" then
+                clientDecompileStats.RunContextClientFailed = clientDecompileStats.RunContextClientFailed + 1
             end
-            activeWorkers = activeWorkers - 1
-        end)
-    end
-    while activeWorkers > 0 do
-        task.wait(0.05)
-    end
-    if abortRequested then
-        local reason = "client decompilation aborted after " .. tostring(timeouts) .. " timeout(s)"
-        for i = nextIndex + 1, total do
-            local record = clientScriptQueue[i] and clientScriptQueue[i].Record
-            if record and not record.Decompile then
-                record.Decompile = {Status = "Skipped", Reason = reason}
-                clientDecompileStats.Skipped = clientDecompileStats.Skipped + 1
-                if record.ClassName == "Script" then
-                    clientDecompileStats.RunContextClientSkipped = clientDecompileStats.RunContextClientSkipped + 1
-                end
-                clientDecompileStats.Aborted = clientDecompileStats.Aborted + 1
+            clientDecompileStats.TimedOut = clientDecompileStats.TimedOut + 1
+            F.recordWarning("LocalScriptDecompileTimeout", entry.Object, errorText)
+        end,
+        onProgress = function(completed)
+            if completed % 10 == 0 or completed == total then
+                F.log("LocalScripts decompiled:", completed, "/", total,
+                    "success:", clientDecompileStats.Succeeded, "failed:", clientDecompileStats.Failed)
             end
+        end,
+        onCheckpoint = function(completed)
+            if scriptsDocument and completed % 75 == 0 then
+                pcall(function()
+                    F.writeJSONDocument(SCRIPTS_FILE, scriptsDocument, "scripts_local_checkpoint.json", nil, false)
+                    checkpointStage("decompile_localscripts")
+                end)
+            end
+        end,
+        onWorkerError = function(err)
+            F.recordWarning("LocalScriptDecompileWorker", nil, tostring(err))
         end
+    })
+
+    if state.abortRequested then
+        local reason = "client decompilation aborted after " .. tostring(state.timeouts) .. " timeout(s)"
+        F.markClientScriptsSkipped(reason, state.nextIndex + 1, true)
         F.recordWarning("LocalScriptDecompileCircuitBreaker", nil, reason)
     end
     clientDecompileStats.ElapsedSeconds = os.clock() - started
@@ -8852,92 +8815,55 @@ function F.decompileQueuedModules(scriptsDocument)
     end
 
     local total = #moduleScriptQueue
-    local nextIndex = 0
-    local completed = 0
-    local activeWorkers = 0
-    local timeoutCount = 0
-    local abortRequested = false
+    local timeoutSeconds = math.max(0.1, tonumber(CONFIG.ModuleDecompilerTimeout) or 10)
     local workerCount = math.max(1, math.min(total, math.floor(tonumber(CONFIG.ModuleDecompilerWorkers) or 1)))
     local progressEvery = math.max(1, math.floor(tonumber(CONFIG.ModuleDecompilerProgressEvery) or 10))
     local checkpointEvery = math.max(1, math.floor(tonumber(CONFIG.ModuleDecompilerCheckpointEvery) or 25))
-    local timeoutSeconds = math.max(0.1, tonumber(CONFIG.ModuleDecompilerTimeout) or 10)
     local abortAfterTimeouts = math.max(1, math.floor(tonumber(CONFIG.ModuleDecompilerAbortAfterTimeouts) or workerCount))
 
     F.log("ModuleScript decompile candidates:", total, "workers:", workerCount, "timeout:", timeoutSeconds)
 
-    for _ = 1, workerCount do
-        activeWorkers = activeWorkers + 1
-        task.spawn(function()
-            local workerOk, workerError = pcall(function()
-                while not abortRequested do
-                    nextIndex = nextIndex + 1
-                    local index = nextIndex
-                    if index > total then
-                        break
-                    end
-
-                    local entry = moduleScriptQueue[index]
-                    moduleDecompileStats.Attempted = moduleDecompileStats.Attempted + 1
-                    local finished, result, err = F.runModuleDecompileWithTimeout(entry, timeoutSeconds)
-
-                    if not finished then
-                        local record = entry and entry.Record or nil
-                        local object = entry and entry.Object or nil
-                        if record then
-                            record.Decompile = {
-                                Status = "TimedOut",
-                                Reason = F.compactDecompilerError(err),
-                                BytecodeFile = record.Bytecode and record.Bytecode.File or nil
-                            }
-                        end
-                        moduleDecompileStats.Failed = moduleDecompileStats.Failed + 1
-                        moduleDecompileStats.TimedOut = moduleDecompileStats.TimedOut + 1
-                        timeoutCount = timeoutCount + 1
-                        F.recordWarning("ModuleDecompileTimeout", object, err)
-                        if timeoutCount >= abortAfterTimeouts then
-                            abortRequested = true
-                        end
-                    elseif err then
-                        F.applyModuleDecompileResult(entry, {
-                            Status = "Failed",
-                            Reason = F.compactDecompilerError(err)
-                        })
-                    else
-                        F.applyModuleDecompileResult(entry, result)
-                    end
-
-                    completed = completed + 1
-                    if completed % progressEvery == 0 or completed == total then
-                        F.log("ModuleScripts decompiled:", completed, "/", total,
-                            "success:", moduleDecompileStats.Succeeded, "failed:", moduleDecompileStats.Failed)
-                    end
-
-                    if scriptsDocument and completed % checkpointEvery == 0 then
-                        pcall(function()
-                            F.writeJSONDocument(SCRIPTS_FILE, scriptsDocument, "scripts_checkpoint.json", nil, false)
-                            checkpointStage("decompile_modules")
-                        end)
-                    end
-
-                    task.wait()
-                end
-            end)
-
-            if not workerOk then
-                F.recordWarning("ModuleDecompileWorker", nil, "worker crashed: " .. tostring(workerError))
-                abortRequested = true
+    local state = F.runDecompileQueue(moduleScriptQueue, total, moduleDecompileStats, {
+        workerCount = workerCount,
+        timeoutSeconds = timeoutSeconds,
+        abortAfter = abortAfterTimeouts,
+        apply = F.applyModuleDecompileResult,
+        onTimeout = function(entry, err)
+            local record = entry and entry.Record or nil
+            local object = entry and entry.Object or nil
+            if record then
+                record.Decompile = {
+                    Status = "TimedOut",
+                    Reason = F.compactDecompilerError(err),
+                    BytecodeFile = record.Bytecode and record.Bytecode.File or nil
+                }
             end
-            activeWorkers = activeWorkers - 1
-        end)
-    end
+            moduleDecompileStats.Failed = moduleDecompileStats.Failed + 1
+            moduleDecompileStats.TimedOut = moduleDecompileStats.TimedOut + 1
+            F.recordWarning("ModuleDecompileTimeout", object, err)
+        end,
+        onProgress = function(completed)
+            if completed % progressEvery == 0 or completed == total then
+                F.log("ModuleScripts decompiled:", completed, "/", total,
+                    "success:", moduleDecompileStats.Succeeded, "failed:", moduleDecompileStats.Failed)
+            end
+        end,
+        onCheckpoint = function(completed)
+            if scriptsDocument and completed % checkpointEvery == 0 then
+                pcall(function()
+                    F.writeJSONDocument(SCRIPTS_FILE, scriptsDocument, "scripts_checkpoint.json", nil, false)
+                    checkpointStage("decompile_modules")
+                end)
+            end
+        end,
+        onWorkerError = function(err)
+            F.recordWarning("ModuleDecompileWorker", nil, "worker crashed: " .. tostring(err))
+        end
+    })
 
-    while activeWorkers > 0 do
-        task.wait(0.05)
-    end
-
-    if abortRequested then
-        local reason = "module decompilation aborted after " .. tostring(timeoutCount) .. " timeout(s); remaining modules skipped"
-        F.markQueuedModulesSkipped(reason, nextIndex + 1, true)
+    if state.abortRequested then
+        local reason = "module decompilation aborted after " .. tostring(state.timeouts) .. " timeout(s); remaining modules skipped"
+        F.markQueuedModulesSkipped(reason, state.nextIndex + 1, true)
         F.recordWarning("ModuleDecompileCircuitBreaker", nil, reason)
     end
 
@@ -9138,30 +9064,11 @@ function F.backfillRuntimeIds()
         backfillReference(record.Caller)
     end
 
-    for _, record in ipairs(runtimeAttributeRecords) do
-        if record.Id == nil then
-            local path = record.Path or record.SnapshotPath
-            if path and not duplicatePaths[path] then
-                record.Id = pathToId[path]
-            end
-        end
-    end
+    F.backfillRecordIds(runtimeAttributeRecords, pathToId, duplicatePaths, true)
 
-    for _, record in ipairs(guiCapture.Records) do
-        if record.Id == nil then
-            local path = record.Path
-            if path and not duplicatePaths[path] then record.Id = pathToId[path] end
-        end
-    end
+    F.backfillRecordIds(guiCapture.Records, pathToId, duplicatePaths, false)
 
-    for _, record in ipairs(runtimeValueRecords) do
-        if record.Id == nil then
-            local path = record.Path or record.SnapshotPath
-            if path and not duplicatePaths[path] then
-                record.Id = pathToId[path]
-            end
-        end
-    end
+    F.backfillRecordIds(runtimeValueRecords, pathToId, duplicatePaths, true)
 
     for _, record in ipairs(runtimeCharacterRecords) do
         backfillReference(record.Object)
@@ -9202,6 +9109,54 @@ function F.makeRuntimeEventDocument(records, category)
     }
 end
 
+F.RUNTIME_DOCUMENT_KINDS = {
+    Gui = {Enabled = "RuntimeTraceGui", Windowed = true, FreezeInfo = false, Key = "Changes", Total = true},
+    Values = {Enabled = "RuntimeTrace", Windowed = true, FreezeInfo = true, Key = "Changes", Total = true},
+    Attributes = {Enabled = "RuntimeTrace", Windowed = true, FreezeInfo = true, Key = "Changes", Total = true},
+    Character = {Enabled = "RuntimeTraceCharacter", SampleInterval = "RuntimeCharacterSampleInterval", Windowed = true, FreezeInfo = true, Key = "Records", Total = true},
+    Logs = {Enabled = "RuntimeCaptureLogs", Windowed = true, FreezeInfo = false, Key = "Records", Total = true},
+    Timeline = {Enabled = "RuntimeTrace", Windowed = true, FreezeInfo = true, Key = "Timeline", Total = true},
+    Disconnect = {Windowed = false, FreezeInfo = true, Key = "ErrorMessages", Total = false},
+    Hooks = {Enabled = "RuntimeTraceHookDiagnostics", Windowed = true, FreezeInfo = true, Key = "Records", Total = true},
+    HookIntegrity = {Enabled = "RuntimeTraceHookDiagnostics", Windowed = true, FreezeInfo = true, Key = "Records", Total = true},
+}
+
+-- Construye un documento runtime con la cabecera común (DumpId, Frozen, Active, ventana, etc.).
+-- kind: clave de F.RUNTIME_DOCUMENT_KINDS. records: tabla de registros. extra: campos adicionales.
+function F.buildRuntimeDocument(kind, records, extra)
+    local spec = F.RUNTIME_DOCUMENT_KINDS[kind]
+    assert(spec, "unknown runtime document kind: " .. tostring(kind))
+    local document = {
+        DumpId = currentDumpId,
+        Frozen = runtimeHookState.Frozen
+    }
+    if spec.Enabled then
+        document.Enabled = CONFIG[spec.Enabled]
+    end
+    if spec.Windowed then
+        document.Active = runtimeTraceActive
+        document.RollingWindow = true
+        document.WindowSeconds = CONFIG.RuntimeRingWindowSeconds
+        document.ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt)
+    end
+    if spec.FreezeInfo then
+        document.FreezeInfo = runtimeHookState.FreezeInfo
+    end
+    if spec.SampleInterval then
+        document.SampleInterval = CONFIG[spec.SampleInterval]
+    end
+    if spec.Total then
+        document.Total = #records
+    end
+    document[spec.Key] = records
+    if extra then
+        for key, value in pairs(extra) do
+            document[key] = value
+        end
+    end
+    return document
+end
+
 flushRuntimeTrace = function()
     if not SELECTION.Runtime or not capabilities.writefile then
         return
@@ -9211,113 +9166,19 @@ flushRuntimeTrace = function()
     F.backfillRuntimeIds()
 
     local eventsDocument = F.makeRuntimeEventDocument(runtimeEventRecords, nil)
-    eventsDocument.CategoryTotals = {
-        RemoteEvent = #runtimeEventCategoryRecords.RemoteEvent,
-        UnreliableRemoteEvent = #runtimeEventCategoryRecords.UnreliableRemoteEvent,
-        RemoteFunction = #runtimeEventCategoryRecords.RemoteFunction,
-        Other = #runtimeEventCategoryRecords.Other
-    }
-    eventsDocument.CategoryDroppedDueToCap = runtimeEventCategoryDropped
+    F.attachRuntimeEventTotals(eventsDocument)
 
-    local valuesDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTrace,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
-        Total = #runtimeValueRecords,
-        Changes = runtimeValueRecords
-    }
-
-    local attributesDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTrace,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
-        Total = #runtimeAttributeRecords,
-        Changes = runtimeAttributeRecords
-    }
-
-    local characterDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTraceCharacter,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        SampleInterval = CONFIG.RuntimeCharacterSampleInterval,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
-        Total = #runtimeCharacterRecords,
-        Records = runtimeCharacterRecords
-    }
-
-    local logsDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeCaptureLogs,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
-        Total = #runtimeLogRecords,
-        Records = runtimeLogRecords
-    }
-
-    local timelineDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTrace,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
-        Total = #runtimeTimelineRecords,
-        Timeline = runtimeTimelineRecords
-    }
-
-    local disconnectDocument = {
-        DumpId = currentDumpId,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        ErrorMessages = runtimeErrorRecords
-    }
-
-    local hooksDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTraceHookDiagnostics,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
-        Total = #runtimeHookState.HookRecords,
-        Records = runtimeHookState.HookRecords
-    }
-
-    local hookIntegrityDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTraceHookDiagnostics,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
+    local valuesDocument = F.buildRuntimeDocument("Values", runtimeValueRecords)
+    local attributesDocument = F.buildRuntimeDocument("Attributes", runtimeAttributeRecords)
+    local characterDocument = F.buildRuntimeDocument("Character", runtimeCharacterRecords)
+    local logsDocument = F.buildRuntimeDocument("Logs", runtimeLogRecords)
+    local timelineDocument = F.buildRuntimeDocument("Timeline", runtimeTimelineRecords)
+    local disconnectDocument = F.buildRuntimeDocument("Disconnect", runtimeErrorRecords)
+    local hooksDocument = F.buildRuntimeDocument("Hooks", runtimeHookState.HookRecords)
+    local hookIntegrityDocument = F.buildRuntimeDocument("HookIntegrity", runtimeHookState.HookIntegrityRecords, {
         Baseline = runtimeHookState.HookIntegrityBaseline,
-        LastSnapshot = runtimeHookState.HookIntegrityLast,
-        Total = #runtimeHookState.HookIntegrityRecords,
-        Records = runtimeHookState.HookIntegrityRecords
-    }
+        LastSnapshot = runtimeHookState.HookIntegrityLast
+    })
 
     F.writeSafe(RUNTIME_FILES.Events, F.encodeJSON(eventsDocument, "runtime_events.json"))
     F.writeSafe(
@@ -9354,11 +9215,10 @@ flushRuntimeTrace = function()
             F.encodeJSON(F.buildVisualDocument(visualDynamicRecords, true), "runtime_visual_assets.json")
         )
     end
-    F.writeSafe(RUNTIME_FILES.Gui, F.encodeJSON({
-        DumpId = currentDumpId, Enabled = CONFIG.RuntimeTraceGui,
-        RollingWindow = true, WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        Total = #guiCapture.Records, Changes = guiCapture.Records
-    }, "runtime_gui.json"))
+    F.writeSafe(RUNTIME_FILES.Gui, F.encodeJSON(F.buildRuntimeDocument("Gui", guiCapture.Records, {
+        Observed = guiCapture.ObservedCount,
+        ObserverOmissions = guiCapture.OmittedObservers
+    }), "runtime_gui.json"))
     F.writeSafe(RUNTIME_FILES.Values, F.encodeJSON(valuesDocument, "runtime_values.json"))
     F.writeSafe(RUNTIME_FILES.Attributes, F.encodeJSON(attributesDocument, "runtime_attributes.json"))
     F.writeSafe(RUNTIME_FILES.Character, F.encodeJSON(characterDocument, "runtime_character.json"))
@@ -10146,6 +10006,125 @@ function F.cleanupCompletedRecovery(files, manifestWriteOk)
     return removed
 end
 
+function F.copyFields(target, source)
+    for key, value in pairs(source) do
+        target[key] = value
+    end
+    return target
+end
+
+-- Conteos de decompilación locales/módulos, calculados una vez por documento que los necesita.
+function F.decompileStatsSummary()
+    return {
+        ClientRunContextScriptsQueued = clientDecompileStats.RunContextClientQueued,
+        ClientRunContextScriptsDecompiled = clientDecompileStats.RunContextClientSucceeded,
+        LocalScriptsQueuedForDecompile = clientDecompileStats.Queued - clientDecompileStats.RunContextClientQueued,
+        LocalScriptsDecompiled = clientDecompileStats.Succeeded - clientDecompileStats.RunContextClientSucceeded,
+        LocalScriptsDecompileFailed = clientDecompileStats.Failed - clientDecompileStats.RunContextClientFailed,
+        LocalScriptsDecompileSkipped = clientDecompileStats.Skipped - clientDecompileStats.RunContextClientSkipped,
+        ModuleScriptsQueuedForDecompile = moduleDecompileStats.Queued,
+        ModuleScriptsDecompiled = moduleDecompileStats.Succeeded,
+        ModuleScriptsDecompileFailed = moduleDecompileStats.Failed,
+        ModuleScriptsDecompileSkipped = moduleDecompileStats.Skipped
+    }
+end
+
+-- Conteos de registros runtime, usados en meta.Config.Recorded y en manifest.RuntimeTrace.
+function F.runtimeRecordCounts()
+    return {
+        Events = #runtimeEventRecords,
+        RemoteEventEvents = #runtimeEventCategoryRecords.RemoteEvent,
+        UnreliableRemoteEventEvents = #runtimeEventCategoryRecords.UnreliableRemoteEvent,
+        RemoteFunctionEvents = #runtimeEventCategoryRecords.RemoteFunction,
+        OtherEvents = #runtimeEventCategoryRecords.Other,
+        ValueChanges = #runtimeValueRecords,
+        AttributeChanges = #runtimeAttributeRecords,
+        CharacterRecords = #runtimeCharacterRecords,
+        GuiChanges = #guiCapture.Records,
+        LogRecords = #runtimeLogRecords,
+        TimelineRecords = #runtimeTimelineRecords,
+        ErrorMessages = #runtimeErrorRecords,
+        HookObservations = #runtimeHookState.HookRecords,
+        HookIntegrityRecords = #runtimeHookState.HookIntegrityRecords
+    }
+end
+
+-- Rellena Id de registros que solo tienen Path (o SnapshotPath) usando el mapa de rutas.
+function F.backfillRecordIds(records, pathToId, duplicatePaths, allowSnapshotPath)
+    for _, record in ipairs(records) do
+        if record.Id == nil then
+            local path = record.Path
+            if allowSnapshotPath then
+                path = path or record.SnapshotPath
+            end
+            if path and not duplicatePaths[path] then
+                record.Id = pathToId[path]
+            end
+        end
+    end
+end
+
+-- Agrega CategoryTotals y CategoryDroppedDueToCap a un documento de eventos runtime.
+function F.attachRuntimeEventTotals(document)
+    document.CategoryTotals = {
+        RemoteEvent = #runtimeEventCategoryRecords.RemoteEvent,
+        UnreliableRemoteEvent = #runtimeEventCategoryRecords.UnreliableRemoteEvent,
+        RemoteFunction = #runtimeEventCategoryRecords.RemoteFunction,
+        Other = #runtimeEventCategoryRecords.Other
+    }
+    document.CategoryDroppedDueToCap = runtimeEventCategoryDropped
+end
+
+-- Marca la captura como completa en el estado de recuperación y escribe status.json.
+function F.markRecoveryComplete()
+    currentStage = "complete"
+    if flushRecovery then flushRecovery(true) end
+    if recoveryState.Folder then
+        F.writeSafe(recoveryState.Folder .. "/status.json", F.encodeJSON({
+            DumpId = currentDumpId, Status = "Complete", Stage = currentStage,
+            Saved = recoveryState.Saved
+        }, "recovery_status.json"))
+    end
+end
+
+-- Guarda un registro de character en la lista runtime y en el journal.
+function F.storeRuntimeCharacterRecord(record)
+    table.insert(runtimeCharacterRecords, record)
+    if journalRecord then journalRecord("Runtime", { Kind = "Character", Data = record }) end
+end
+
+-- Conecta GetPropertyChangedSignal para cada propiedad y registra cambios de personaje.
+function F.watchCharacterPropertyChanges(object, properties, eventName)
+    for _, property in ipairs(properties) do
+        local ok, signal = pcall(function()
+            return object:GetPropertyChangedSignal(property)
+        end)
+
+        if ok and signal then
+            local connected, connection = pcall(function()
+                return signal:Connect(function()
+                    if not runtimeTraceActive then
+                        return
+                    end
+
+                    F.appendRuntimeCharacterRecord(
+                        eventName,
+                        object,
+                        {
+                            Property = property,
+                            Value = F.readRuntimeProperty(object, property)
+                        }
+                    )
+                end)
+            end)
+
+            if connected and connection then
+                table.insert(runtimeCharacterConnections, connection)
+            end
+        end
+    end
+end
+
 function F.run()
     if type(shared) == "table" then
         activeRegistry = shared
@@ -10313,14 +10292,7 @@ function F.run()
             Stage = "complete", Mode = "RuntimeOnly", Selection = SELECTION,
             Folder = OUTPUT_FOLDER, Files=runtimeWrittenFiles, GeneratedAtUnix = os.time()
         }, "manifest.json"))
-        currentStage = "complete"
-        if flushRecovery then flushRecovery(true) end
-        if recoveryState.Folder then
-            F.writeSafe(recoveryState.Folder .. "/status.json", F.encodeJSON({
-                DumpId = currentDumpId, Status = "Complete", Stage = currentStage,
-                Saved = recoveryState.Saved
-            }, "recovery_status.json"))
-        end
+        F.markRecoveryComplete()
         F.cleanupCompletedRecovery(runtimeWrittenFiles, true)
         if writeDiagnostics then writeDiagnostics("Complete") end
         F.stopScriptDiscovery()
@@ -10661,127 +10633,24 @@ function F.run()
 
     if SELECTION.Runtime then
     local runtimeEventsDocument = F.makeRuntimeEventDocument(runtimeEventRecords, nil)
-    runtimeEventsDocument.CategoryTotals = {
-        RemoteEvent = #runtimeEventCategoryRecords.RemoteEvent,
-        UnreliableRemoteEvent = #runtimeEventCategoryRecords.UnreliableRemoteEvent,
-        RemoteFunction = #runtimeEventCategoryRecords.RemoteFunction,
-        Other = #runtimeEventCategoryRecords.Other
-    }
-    runtimeEventsDocument.CategoryDroppedDueToCap = runtimeEventCategoryDropped
+    F.attachRuntimeEventTotals(runtimeEventsDocument)
 
-    F.writeJSONDocument(RUNTIME_FILES.Gui, {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTraceGui,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
+    F.writeJSONDocument(RUNTIME_FILES.Gui, F.buildRuntimeDocument("Gui", guiCapture.Records, {
         Observed = guiCapture.ObservedCount,
-        ObserverOmissions = guiCapture.OmittedObservers,
-        Total = #guiCapture.Records,
-        Changes = guiCapture.Records
-    }, "runtime_gui.json", writtenFiles, false)
+        ObserverOmissions = guiCapture.OmittedObservers
+    }), "runtime_gui.json", writtenFiles, false)
 
-    local runtimeValuesDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTrace,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
-        Total = #runtimeValueRecords,
-        Changes = runtimeValueRecords
-    }
-
-    local runtimeAttributesDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTrace,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
-        Total = #runtimeAttributeRecords,
-        Changes = runtimeAttributeRecords
-    }
-
-    local runtimeCharacterDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTraceCharacter,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        SampleInterval = CONFIG.RuntimeCharacterSampleInterval,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
-        Total = #runtimeCharacterRecords,
-        Records = runtimeCharacterRecords
-    }
-
-    local runtimeLogsDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeCaptureLogs,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
-        Total = #runtimeLogRecords,
-        Records = runtimeLogRecords
-    }
-
-    local runtimeTimelineDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTrace,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
-        Total = #runtimeTimelineRecords,
-        Timeline = runtimeTimelineRecords
-    }
-
-    local runtimeDisconnectDocument = {
-        DumpId = currentDumpId,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        ErrorMessages = runtimeErrorRecords
-    }
-
-    local runtimeHooksDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTraceHookDiagnostics,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
-        Total = #runtimeHookState.HookRecords,
-        Records = runtimeHookState.HookRecords
-    }
-
-    local runtimeHookIntegrityDocument = {
-        DumpId = currentDumpId,
-        Enabled = CONFIG.RuntimeTraceHookDiagnostics,
-        Active = runtimeTraceActive,
-        Frozen = runtimeHookState.Frozen,
-        FreezeInfo = runtimeHookState.FreezeInfo,
-        RollingWindow = true,
-        WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
-        ElapsedSeconds = F.Capture39 and F.Capture39.captureElapsed or math.max(0, os.clock() - runtimeStartedAt),
+    local runtimeValuesDocument = F.buildRuntimeDocument("Values", runtimeValueRecords)
+    local runtimeAttributesDocument = F.buildRuntimeDocument("Attributes", runtimeAttributeRecords)
+    local runtimeCharacterDocument = F.buildRuntimeDocument("Character", runtimeCharacterRecords)
+    local runtimeLogsDocument = F.buildRuntimeDocument("Logs", runtimeLogRecords)
+    local runtimeTimelineDocument = F.buildRuntimeDocument("Timeline", runtimeTimelineRecords)
+    local runtimeDisconnectDocument = F.buildRuntimeDocument("Disconnect", runtimeErrorRecords)
+    local runtimeHooksDocument = F.buildRuntimeDocument("Hooks", runtimeHookState.HookRecords)
+    local runtimeHookIntegrityDocument = F.buildRuntimeDocument("HookIntegrity", runtimeHookState.HookIntegrityRecords, {
         Baseline = runtimeHookState.HookIntegrityBaseline,
-        LastSnapshot = runtimeHookState.HookIntegrityLast,
-        Total = #runtimeHookState.HookIntegrityRecords,
-        Records = runtimeHookState.HookIntegrityRecords
-    }
+        LastSnapshot = runtimeHookState.HookIntegrityLast
+    })
 
     F.writeJSONDocument(
         RUNTIME_FILES.Events,
@@ -10935,16 +10804,6 @@ function F.run()
             RegisteredIds = nextInstanceId,
             RemotesAndBindables = F.totalRemoteCount(),
             Scripts = F.totalScriptCount(),
-            ClientRunContextScriptsQueued = clientDecompileStats.RunContextClientQueued,
-            ClientRunContextScriptsDecompiled = clientDecompileStats.RunContextClientSucceeded,
-            LocalScriptsQueuedForDecompile = clientDecompileStats.Queued - clientDecompileStats.RunContextClientQueued,
-            LocalScriptsDecompiled = clientDecompileStats.Succeeded - clientDecompileStats.RunContextClientSucceeded,
-            LocalScriptsDecompileFailed = clientDecompileStats.Failed - clientDecompileStats.RunContextClientFailed,
-            LocalScriptsDecompileSkipped = clientDecompileStats.Skipped - clientDecompileStats.RunContextClientSkipped,
-            ModuleScriptsQueuedForDecompile = moduleDecompileStats.Queued,
-            ModuleScriptsDecompiled = moduleDecompileStats.Succeeded,
-            ModuleScriptsDecompileFailed = moduleDecompileStats.Failed,
-            ModuleScriptsDecompileSkipped = moduleDecompileStats.Skipped,
             ObjectsWithAttributes = #attributeIndex,
             ValueBaseRecords = #valueRecords,
             GuiElements = guiCapture.SnapshotSaved,
@@ -11056,22 +10915,7 @@ function F.run()
             ObservedObjects = runtimeObserverCounts,
             MaxCharacterRecords = CONFIG.RuntimeMaxCharacterRecords,
             MaxTimelineRecords = CONFIG.RuntimeMaxTimelineRecords,
-            Recorded = {
-                Events = #runtimeEventRecords,
-                RemoteEventEvents = #runtimeEventCategoryRecords.RemoteEvent,
-                UnreliableRemoteEventEvents = #runtimeEventCategoryRecords.UnreliableRemoteEvent,
-                RemoteFunctionEvents = #runtimeEventCategoryRecords.RemoteFunction,
-                OtherEvents = #runtimeEventCategoryRecords.Other,
-                ValueChanges = #runtimeValueRecords,
-                AttributeChanges = #runtimeAttributeRecords,
-                CharacterRecords = #runtimeCharacterRecords,
-                GuiChanges = #guiCapture.Records,
-                LogRecords = #runtimeLogRecords,
-                TimelineRecords = #runtimeTimelineRecords,
-                ErrorMessages = #runtimeErrorRecords,
-                HookObservations = #runtimeHookState.HookRecords,
-                HookIntegrityRecords = #runtimeHookState.HookIntegrityRecords
-            },
+            Recorded = F.runtimeRecordCounts(),
             CategoryDroppedDueToCap = runtimeEventCategoryDropped
         },
         InteractionResearch = {
@@ -11098,6 +10942,7 @@ function F.run()
         true
     )
 
+    F.copyFields(meta.Stats, F.decompileStatsSummary())
     meta.Stats.Errors = #errors
     meta.Stats.Warnings = #warnings
     meta.Stats.ElapsedSeconds = os.clock() - started
@@ -11133,16 +10978,6 @@ function F.run()
             RegisteredIds = nextInstanceId,
             GuiElements = guiCapture.SnapshotSaved,
             GuiChanges = #guiCapture.Records,
-            ClientRunContextScriptsQueued = clientDecompileStats.RunContextClientQueued,
-            ClientRunContextScriptsDecompiled = clientDecompileStats.RunContextClientSucceeded,
-            LocalScriptsQueuedForDecompile = clientDecompileStats.Queued - clientDecompileStats.RunContextClientQueued,
-            LocalScriptsDecompiled = clientDecompileStats.Succeeded - clientDecompileStats.RunContextClientSucceeded,
-            LocalScriptsDecompileFailed = clientDecompileStats.Failed - clientDecompileStats.RunContextClientFailed,
-            LocalScriptsDecompileSkipped = clientDecompileStats.Skipped - clientDecompileStats.RunContextClientSkipped,
-            ModuleScriptsQueuedForDecompile = moduleDecompileStats.Queued,
-            ModuleScriptsDecompiled = moduleDecompileStats.Succeeded,
-            ModuleScriptsDecompileFailed = moduleDecompileStats.Failed,
-            ModuleScriptsDecompileSkipped = moduleDecompileStats.Skipped,
             Errors = #errors,
             Warnings = #warnings
         },
@@ -11154,38 +10989,19 @@ function F.run()
             WindowSeconds = CONFIG.RuntimeRingWindowSeconds,
             Frozen = runtimeHookState.Frozen,
             FreezeInfo = runtimeHookState.FreezeInfo,
-            Events = #runtimeEventRecords,
-            RemoteEventEvents = #runtimeEventCategoryRecords.RemoteEvent,
-            UnreliableRemoteEventEvents = #runtimeEventCategoryRecords.UnreliableRemoteEvent,
-            RemoteFunctionEvents = #runtimeEventCategoryRecords.RemoteFunction,
-            OtherEvents = #runtimeEventCategoryRecords.Other,
-            ValueChanges = #runtimeValueRecords,
-            AttributeChanges = #runtimeAttributeRecords,
-            CharacterRecords = #runtimeCharacterRecords,
-            GuiChanges = #guiCapture.Records,
-            LogRecords = #runtimeLogRecords,
-            TimelineRecords = #runtimeTimelineRecords,
-            ErrorMessages = #runtimeErrorRecords,
-            HookObservations = #runtimeHookState.HookRecords,
-            HookIntegrityRecords = #runtimeHookState.HookIntegrityRecords,
             CategoryDroppedDueToCap = runtimeEventCategoryDropped
         }
     }
 
+    F.copyFields(manifest.Stats, F.decompileStatsSummary())
+    F.copyFields(manifest.RuntimeTrace, F.runtimeRecordCounts())
     local manifestEncoded, manifestEncodeOk = F.encodeJSON(manifest, "manifest.json")
     local manifestWriteOk = F.writeSafe(MANIFEST_FILE, manifestEncoded)
     if not manifestEncodeOk or not manifestWriteOk then
         warn("GameStructureDump: manifest.json could not be completed.")
     end
 
-    currentStage = "complete"
-    if flushRecovery then flushRecovery(true) end
-    if recoveryState.Folder then
-        F.writeSafe(recoveryState.Folder .. "/status.json", F.encodeJSON({
-            DumpId = currentDumpId, Status = "Complete", Stage = currentStage,
-            Saved = recoveryState.Saved
-        }, "recovery_status.json"))
-    end
+    F.markRecoveryComplete()
     if complete and manifestEncodeOk and manifestWriteOk then F.cleanupCompletedRecovery(writtenFiles, true) end
     if writeDiagnostics then writeDiagnostics(complete and "Complete" or "Incomplete") end
     F.log("All exports finished, finalizing statistics")
