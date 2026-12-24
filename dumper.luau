@@ -376,6 +376,7 @@ local guiCapture = {
 local visualSnapshotRecords = {}
 local visualDynamicRecords = {}
 local visualDynamicByInstance = setmetatable({}, { __mode = "k" })
+local visualPerformanceStats = {}
 local visualSnapshotSaved = 0
 local visualSnapshotOmitted = 0
 local visualDynamicOmitted = 0
@@ -1670,9 +1671,9 @@ F.EXTRA_CLASS_PROPERTIES = {
     Player = { "DisplayName", "UserId", "AccountAge", "Character", "CharacterAppearanceId", "Team", "TeamColor", "Neutral", "CameraMode", "CameraMaxZoomDistance", "CameraMinZoomDistance", "AutoJumpEnabled", "DevComputerMovementMode", "DevTouchMovementMode", "MembershipType", "FollowUserId", "HasVerifiedBadge" },
     Team = { "TeamColor", "AutoAssignable" },
     Camera = { "CFrame", "Focus", "CameraSubject", "CameraType", "FieldOfView", "FieldOfViewMode", "DiagonalFieldOfView", "MaxAxisFieldOfView", "ViewportSize", "HeadLocked", "HeadScale", "NearPlaneZ" },
-    Lighting = { "Ambient", "OutdoorAmbient", "Brightness", "ClockTime", "TimeOfDay", "FogColor", "FogStart", "FogEnd", "GlobalShadows", "ExposureCompensation", "EnvironmentDiffuseScale", "EnvironmentSpecularScale", "ShadowSoftness", "GeographicLatitude", "Technology", "ColorShift_Top", "ColorShift_Bottom" },
+    Lighting = { "Ambient", "OutdoorAmbient", "Brightness", "ClockTime", "TimeOfDay", "FogColor", "FogStart", "FogEnd", "GlobalShadows", "ExposureCompensation", "EnvironmentDiffuseScale", "EnvironmentSpecularScale", "ShadowSoftness", "GeographicLatitude", "Technology", "LightingStyle", "PrioritizeLightingQuality", "ColorShift_Top", "ColorShift_Bottom" },
     Workspace = { "CurrentCamera", "Gravity", "FallenPartsDestroyHeight", "StreamingEnabled", "StreamingMinRadius", "StreamingTargetRadius", "StreamingIntegrityMode", "GlobalWind", "DistributedGameTime", "Terrain", "AirDensity", "Retargeting" },
-    Terrain = { "WaterColor", "WaterReflectance", "WaterTransparency", "WaterWaveSize", "WaterWaveSpeed", "Decoration", "MaterialColors" },
+    Terrain = { "WaterColor", "WaterReflectance", "WaterTransparency", "WaterWaveSize", "WaterWaveSpeed", "Decoration", "GrassLength", "MaxExtents", "MaterialColors" },
     Sky = { "SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp", "SunTextureId", "MoonTextureId", "SunAngularSize", "MoonAngularSize", "StarCount", "CelestialBodiesShown" },
     Atmosphere = { "Color", "Decay", "Density", "Glare", "Haze", "Offset" },
     Clouds = { "Color", "Cover", "Density", "Enabled" },
@@ -1681,6 +1682,8 @@ F.EXTRA_CLASS_PROPERTIES = {
     ColorCorrectionEffect = { "Enabled", "Brightness", "Contrast", "Saturation", "TintColor" },
     DepthOfFieldEffect = { "Enabled", "FarIntensity", "FocusDistance", "InFocusRadius", "NearIntensity" },
     SunRaysEffect = { "Enabled", "Intensity", "Spread" },
+    ColorGradingEffect = { "Enabled", "TonemapperPreset" },
+    ForceField = { "Visible" },
     Highlight = { "Adornee", "Enabled", "DepthMode", "FillColor", "FillTransparency", "OutlineColor", "OutlineTransparency" },
     ProximityPrompt = { "ActionText", "ObjectText", "Enabled", "Exclusivity", "Style", "HoldDuration", "MaxActivationDistance", "RequiresLineOfSight", "ClickablePrompt", "KeyboardKeyCode", "GamepadKeyCode", "UIOffset" },
     ClickDetector = { "MaxActivationDistance", "CursorIcon" },
@@ -1835,6 +1838,11 @@ end
 -- Resource catalog based exclusively on Roblox class types. No names, effect
 -- folders, asset IDs or game-specific paths are hardcoded.
 F.VISUAL_CLASSES = {
+    Lighting = true, Workspace = true, Camera = true, Terrain = true,
+    Sky = true, Atmosphere = true, Clouds = true,
+    BloomEffect = true, BlurEffect = true, ColorCorrectionEffect = true,
+    DepthOfFieldEffect = true, SunRaysEffect = true, ColorGradingEffect = true,
+    ForceField = true,
     ParticleEmitter = true, Beam = true, Trail = true,
     Fire = true, Smoke = true, Sparkles = true, Explosion = true,
     Attachment = true, Bone = true, WrapLayer = true, WrapTarget = true,
@@ -1876,6 +1884,34 @@ F.VISUAL_CLASSES = {
     LinearVelocity = true, VectorForce = true, Torque = true
 }
 
+F.VISUAL_ENVIRONMENT_CLASSES = {
+    Lighting = true, Workspace = true, Camera = true, Terrain = true,
+    Sky = true, Atmosphere = true, Clouds = true,
+    BloomEffect = true, BlurEffect = true, ColorCorrectionEffect = true,
+    DepthOfFieldEffect = true, SunRaysEffect = true, ColorGradingEffect = true
+}
+
+F.VISUAL_RUNTIME_WATCH_CLASSES = {
+    Lighting = true, Workspace = true, Camera = true, Terrain = true, VideoFrame = true,
+    Sky = true, Atmosphere = true, Clouds = true,
+    BloomEffect = true, BlurEffect = true, ColorCorrectionEffect = true,
+    DepthOfFieldEffect = true, SunRaysEffect = true, ColorGradingEffect = true,
+    ForceField = true, PointLight = true, SpotLight = true, SurfaceLight = true,
+    Highlight = true, Fire = true, Smoke = true, Sparkles = true, Explosion = true
+}
+
+F.VISUAL_TRANSIENT_EFFECT_CLASSES = {
+    ParticleEmitter = true, Beam = true, Trail = true, Fire = true, VideoFrame = true,
+    Smoke = true, Sparkles = true, Explosion = true,
+    PointLight = true, SpotLight = true, SurfaceLight = true,
+    Highlight = true, ForceField = true, Sky = true, Atmosphere = true,
+    Clouds = true, BloomEffect = true, BlurEffect = true,
+    ColorCorrectionEffect = true, DepthOfFieldEffect = true,
+    SunRaysEffect = true, ColorGradingEffect = true,
+    Decal = true, Texture = true, SurfaceAppearance = true,
+    MaterialVariant = true
+}
+
 F.VISUAL_PROPERTIES = {
     MaterialVariant = { "BaseMaterial", "ColorMap", "NormalMap", "MetalnessMap", "RoughnessMap", "StudsPerTile", "Pattern", "MaterialPattern", "OverrideStudsPerTile" },
     AudioPlayer = { "AssetId", "AutoLoad", "IsReady", "Looping", "Playing", "PlaybackSpeed", "TimePosition", "Volume" },
@@ -1889,8 +1925,44 @@ F.VISUAL_PROPERTIES = {
         "LightEmission", "LightInfluence", "Brightness", "Orientation", "Squash",
         "TimeScale", "WindAffectsDrag", "Shape", "ShapeInOut", "ShapeStyle",
         "ShapePartial", "FlipbookLayout", "FlipbookMode", "FlipbookFramerate",
-        "FlipbookStartRandom"
+        "FlipbookStartRandom", "FlipbookBlendFrames", "FlipbookIncompatible",
+        "FlipbookSizeX", "FlipbookSizeY", "LocalTransparencyModifier"
     },
+    Lighting = {
+        "Ambient", "OutdoorAmbient", "Brightness", "ClockTime", "TimeOfDay",
+        "FogColor", "FogStart", "FogEnd", "GlobalShadows", "ExposureCompensation",
+        "EnvironmentDiffuseScale", "EnvironmentSpecularScale", "ShadowSoftness",
+        "GeographicLatitude", "Technology", "LightingStyle", "PrioritizeLightingQuality",
+        "ColorShift_Top", "ColorShift_Bottom"
+    },
+    Workspace = {
+        "CurrentCamera", "Terrain", "Gravity", "FallenPartsDestroyHeight",
+        "StreamingEnabled", "StreamingMinRadius", "StreamingTargetRadius",
+        "StreamingIntegrityMode", "GlobalWind", "AirDensity"
+    },
+    Camera = {
+        "CameraType", "FieldOfView", "FieldOfViewMode", "DiagonalFieldOfView",
+        "MaxAxisFieldOfView", "ViewportSize", "HeadLocked", "HeadScale", "NearPlaneZ"
+    },
+    Terrain = {
+        "WaterColor", "WaterReflectance", "WaterTransparency", "WaterWaveSize",
+        "WaterWaveSpeed", "Decoration", "GrassLength", "MaxExtents", "MaterialColors"
+    },
+    Sky = {
+        "SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp",
+        "SunTextureId", "MoonTextureId", "SunAngularSize", "MoonAngularSize",
+        "StarCount", "CelestialBodiesShown"
+    },
+    Atmosphere = { "Color", "Decay", "Density", "Glare", "Haze", "Offset" },
+    Clouds = { "Color", "Cover", "Density", "Enabled" },
+    BloomEffect = { "Enabled", "Intensity", "Size", "Threshold" },
+    BlurEffect = { "Enabled", "Size" },
+    ColorCorrectionEffect = { "Enabled", "Brightness", "Contrast", "Saturation", "TintColor" },
+    DepthOfFieldEffect = { "Enabled", "FarIntensity", "FocusDistance", "InFocusRadius", "NearIntensity" },
+    SunRaysEffect = { "Enabled", "Intensity", "Spread" },
+    ColorGradingEffect = { "Enabled", "TonemapperPreset" },
+    ForceField = { "Visible" },
+    VideoFrame = { "Video", "Looped", "Playing", "Volume", "TimePosition", "TimeLength", "IsLoaded", "ResampleMode" },
     Beam = {
         "Attachment0", "Attachment1", "Texture", "TextureLength", "TextureMode",
         "TextureSpeed", "Color", "Transparency", "Width0", "Width1", "CurveSize0",
@@ -2006,6 +2078,12 @@ F.VISUAL_ESSENTIAL_CLASSES = {
     WeldConstraint = true, AnimationConstraint = true, RigidConstraint = true,
     Animation = true, Animator = true, AnimationController = true,
     ParticleEmitter = true, Beam = true, Trail = true, Sound = true,
+    Fire = true, Smoke = true, Sparkles = true, Explosion = true,
+    PointLight = true, SpotLight = true, SurfaceLight = true, Highlight = true,
+    ForceField = true, VideoFrame = true, Atmosphere = true, Clouds = true,
+    BloomEffect = true, BlurEffect = true, ColorCorrectionEffect = true,
+    DepthOfFieldEffect = true, SunRaysEffect = true, ColorGradingEffect = true,
+    Lighting = true, Terrain = true, Sky = true,
     Attachment = true, MeshPart = true, SpecialMesh = true,
     KeyframeSequence = true, Keyframe = true, Pose = true
 }
@@ -2052,7 +2130,9 @@ F.VISUAL_REFERENCE_PROPERTIES = {
     AngularVelocity = { "Attachment0" }, LinearVelocity = { "Attachment0" },
     VectorForce = { "Attachment0" }, Torque = { "Attachment0" },
     Beam = { "Attachment0", "Attachment1" },
-    Trail = { "Attachment0", "Attachment1" }
+    Trail = { "Attachment0", "Attachment1" },
+    Workspace = { "CurrentCamera", "Terrain" },
+    Camera = { "CameraSubject" }
 }
 
 function F.getVisualRuntimeId(object)
@@ -2204,10 +2284,132 @@ function F.captureAnimatorPlayback(animator, pass)
     }
 end
 
+function F.newVisualPerformanceSummary()
+    return {
+        TotalVisualInstances = 0, ClassCounts = {},
+        ParticleEmitters = 0, EnabledParticleEmitters = 0,
+        ConfiguredParticleRatePerSecond = 0, EstimatedConcurrentParticlesAtConfiguredRate = 0,
+        Beams = 0, EnabledBeams = 0, Trails = 0, EnabledTrails = 0,
+        LegacyEffects = 0, EnabledLegacyEffects = 0,
+        Lights = 0, EnabledLights = 0, ShadowCastingLights = 0,
+        PostEffects = 0, EnabledPostEffects = 0, PostEffectsByClass = {},
+        Parts = 0, CastShadowParts = 0, UnanchoredParts = 0, MeshParts = 0,
+        SurfaceAppearances = 0, DecalsAndTextures = 0,
+        Sounds = 0, PlayingSounds = 0, AudioPlayers = 0, PlayingAudioPlayers = 0,
+        VideoFrames = 0, PlayingVideoFrames = 0,
+        WorldSettings = {}
+    }
+end
+
+function F.accumulateVisualPerformance(summary, className, properties)
+    properties = type(properties) == "table" and properties or {}
+    summary.TotalVisualInstances = summary.TotalVisualInstances + 1
+    summary.ClassCounts[className] = (summary.ClassCounts[className] or 0) + 1
+
+    if className == "ParticleEmitter" then
+        summary.ParticleEmitters = summary.ParticleEmitters + 1
+        if properties.Enabled == true then
+            summary.EnabledParticleEmitters = summary.EnabledParticleEmitters + 1
+            local rate = tonumber(properties.Rate) or 0
+            local lifetime = properties.Lifetime
+            local maximumLifetime = type(lifetime) == "table" and tonumber(lifetime.max) or 0
+            summary.ConfiguredParticleRatePerSecond = summary.ConfiguredParticleRatePerSecond + rate
+            summary.EstimatedConcurrentParticlesAtConfiguredRate =
+                summary.EstimatedConcurrentParticlesAtConfiguredRate + rate * math.max(0, maximumLifetime or 0)
+        end
+    elseif className == "Beam" then
+        summary.Beams = summary.Beams + 1
+        if properties.Enabled == true then summary.EnabledBeams = summary.EnabledBeams + 1 end
+    elseif className == "Trail" then
+        summary.Trails = summary.Trails + 1
+        if properties.Enabled == true then summary.EnabledTrails = summary.EnabledTrails + 1 end
+    elseif className == "Fire" or className == "Smoke" or className == "Sparkles" or className == "Explosion" then
+        summary.LegacyEffects = summary.LegacyEffects + 1
+        if properties.Enabled == true or (className == "Explosion" and properties.Visible ~= false) then
+            summary.EnabledLegacyEffects = summary.EnabledLegacyEffects + 1
+        end
+    elseif className == "PointLight" or className == "SpotLight" or className == "SurfaceLight" then
+        summary.Lights = summary.Lights + 1
+        if properties.Enabled == true then
+            summary.EnabledLights = summary.EnabledLights + 1
+            if properties.Shadows == true then summary.ShadowCastingLights = summary.ShadowCastingLights + 1 end
+        end
+    elseif className == "BloomEffect" or className == "BlurEffect" or className == "ColorCorrectionEffect"
+        or className == "DepthOfFieldEffect" or className == "SunRaysEffect" or className == "ColorGradingEffect" then
+        summary.PostEffects = summary.PostEffects + 1
+        summary.PostEffectsByClass[className] = (summary.PostEffectsByClass[className] or 0) + 1
+        if properties.Enabled == true then summary.EnabledPostEffects = summary.EnabledPostEffects + 1 end
+    elseif F.VISUAL_PART_CLASSES[className] then
+        summary.Parts = summary.Parts + 1
+        if properties.CastShadow == true then summary.CastShadowParts = summary.CastShadowParts + 1 end
+        if properties.Anchored == false then summary.UnanchoredParts = summary.UnanchoredParts + 1 end
+        if className == "MeshPart" then summary.MeshParts = summary.MeshParts + 1 end
+    elseif className == "SurfaceAppearance" then
+        summary.SurfaceAppearances = summary.SurfaceAppearances + 1
+    elseif className == "Decal" or className == "Texture" then
+        summary.DecalsAndTextures = summary.DecalsAndTextures + 1
+    elseif className == "Sound" then
+        summary.Sounds = summary.Sounds + 1
+        if properties.Playing == true or properties.IsPlaying == true then
+            summary.PlayingSounds = summary.PlayingSounds + 1
+        end
+    elseif className == "AudioPlayer" then
+        summary.AudioPlayers = summary.AudioPlayers + 1
+        if properties.Playing == true then summary.PlayingAudioPlayers = summary.PlayingAudioPlayers + 1 end
+    elseif className == "VideoFrame" then
+        summary.VideoFrames = summary.VideoFrames + 1
+        if properties.Playing == true then summary.PlayingVideoFrames = summary.PlayingVideoFrames + 1 end
+    end
+
+    if className == "Lighting" then
+        summary.WorldSettings.Lighting = {
+            GlobalShadows = properties.GlobalShadows,
+            LightingStyle = properties.LightingStyle,
+            Technology = properties.Technology,
+            Brightness = properties.Brightness,
+            ClockTime = properties.ClockTime,
+            FogStart = properties.FogStart,
+            FogEnd = properties.FogEnd
+        }
+    elseif className == "Workspace" then
+        summary.WorldSettings.Workspace = {
+            Gravity = properties.Gravity,
+            GlobalWind = properties.GlobalWind,
+            StreamingEnabled = properties.StreamingEnabled
+        }
+    elseif className == "Terrain" then
+        summary.WorldSettings.Terrain = {
+            Decoration = properties.Decoration,
+            GrassLength = properties.GrassLength,
+            WaterTransparency = properties.WaterTransparency,
+            WaterWaveSize = properties.WaterWaveSize,
+            WaterWaveSpeed = properties.WaterWaveSpeed
+        }
+    elseif className == "Camera" then
+        summary.WorldSettings.Camera = {
+            FieldOfView = properties.FieldOfView,
+            FieldOfViewMode = properties.FieldOfViewMode
+        }
+    end
+end
+
+function F.buildVisualPerformanceSummary(records)
+    local summary = F.newVisualPerformanceSummary()
+    for _, record in ipairs(records or {}) do
+        F.accumulateVisualPerformance(summary, record.ClassName, record.Properties)
+    end
+    return summary
+end
+
 function F.makeVisualRecord(object, id, parentId, name, className, path, attributes, tags, properties, withAncestors)
     F.V38.trackAssets(object, properties, withAncestors and "RuntimeVisual" or "SnapshotVisual")
+    if not withAncestors then
+        F.accumulateVisualPerformance(visualPerformanceStats, className, properties)
+    end
     local parent = object.Parent
     local compact = CONFIG.CompactSecondaryIndexes and SELECTION.Structure and not withAncestors
+    local preserveProperties = F.VISUAL_ENVIRONMENT_CLASSES[className] == true
+        or (F.VISUAL_PROPERTIES[className] ~= nil and not F.VISUAL_PART_CLASSES[className])
     return {
         Id = id,
         Name = name,
@@ -2220,7 +2422,7 @@ function F.makeVisualRecord(object, id, parentId, name, className, path, attribu
         Ancestors = withAncestors and F.getVisualAncestors(object) or nil,
         Attributes = not compact and F.optionalMap(attributes) or nil,
         Tags = not compact and tags or nil,
-        Properties = not compact and F.optionalMap(properties) or nil
+        Properties = (not compact or preserveProperties) and F.optionalMap(properties) or nil
     }
 end
 
@@ -2282,6 +2484,8 @@ function F.buildVisualDocument(records, dynamic)
         AnimationPlaybackOmitted = dynamic and visualAnimationPlaybackOmitted or nil,
         AnimationPlayback = dynamic and visualAnimationPlaybackRecords or nil,
         VisualRuntimeIdScope = dynamic and "SnapshotAndRuntimeLocal" or nil,
+        PerformanceSummary = dynamic and F.buildVisualPerformanceSummary(records) or visualPerformanceStats,
+        PerformanceSummaryCaveat = "Structural estimates from client-visible properties; not measured GPU frame cost or guaranteed FPS impact.",
         Assets = records
     }
 end
@@ -6840,6 +7044,10 @@ F.V38.AssetFields = {
     SurfaceAppearance = {ColorMap=true,NormalMap=true,MetalnessMap=true,RoughnessMap=true,EmissiveMask=true},
     MaterialVariant = {ColorMap=true,NormalMap=true,MetalnessMap=true,RoughnessMap=true},
     Sky = {SkyboxBk=true,SkyboxDn=true,SkyboxFt=true,SkyboxLf=true,SkyboxRt=true,SkyboxUp=true,SunTextureId=true,MoonTextureId=true},
+    Lighting = {}, Workspace = {}, Camera = {}, Terrain = {},
+    Atmosphere = {}, Clouds = {}, BloomEffect = {}, BlurEffect = {},
+    ColorCorrectionEffect = {}, DepthOfFieldEffect = {}, SunRaysEffect = {},
+    ColorGradingEffect = {}, ForceField = {},
     Tool = {TextureId=true}, ClickDetector = {CursorIcon=true}, ProximityPrompt = {Style=false},
     HumanoidDescription = {Head=true,Torso=true,LeftArm=true,RightArm=true,LeftLeg=true,RightLeg=true,Face=true,Shirt=true,Pants=true,GraphicTShirt=true,ClimbAnimation=true,FallAnimation=true,IdleAnimation=true,JumpAnimation=true,MoodAnimation=true,RunAnimation=true,SwimAnimation=true,WalkAnimation=true,BackAccessory=true,FaceAccessory=true,FrontAccessory=true,HairAccessory=true,HatAccessory=true,NeckAccessory=true,ShouldersAccessory=true,WaistAccessory=true}
 }
@@ -6977,7 +7185,7 @@ function F.V38.watchVisual(object, className)
             F.V38.visualEvent("SoundIdChanged", object, { SoundId = F.avatarRead(object, "SoundId") })
         end)
     elseif className == "ParticleEmitter" then
-        for _, prop in ipairs({ "Enabled", "Rate", "Texture", "Color", "Transparency", "Size", "Speed" }) do
+        for _, prop in ipairs({ "Enabled", "Rate", "Texture", "Color", "Transparency", "Size", "Speed", "Lifetime", "TimeScale", "FlipbookLayout", "FlipbookMode", "FlipbookFramerate", "FlipbookStartRandom", "FlipbookBlendFrames", "FlipbookSizeX", "FlipbookSizeY", "LocalTransparencyModifier" }) do
             F.V38.propertySignal(object, prop, function()
                 local value = F.avatarRead(object, prop)
                 F.V38.visualEvent((prop == "Enabled" and value == true) and "ParticleEnabled"
@@ -6999,7 +7207,30 @@ function F.V38.watchVisual(object, className)
         Decal = { "Texture", "Transparency" }, Texture = { "Texture", "Transparency" },
         SurfaceAppearance = { "ColorMap", "NormalMap", "MetalnessMap", "RoughnessMap" },
         MaterialVariant = { "ColorMap", "NormalMap", "MetalnessMap", "RoughnessMap", "BaseMaterial" },
-        AudioPlayer = { "AssetId", "Playing", "Volume", "TimePosition" }
+        AudioPlayer = { "AssetId", "Playing", "Volume", "TimePosition" },
+        Lighting = F.VISUAL_PROPERTIES.Lighting,
+        Workspace = F.VISUAL_PROPERTIES.Workspace,
+        Camera = F.VISUAL_PROPERTIES.Camera,
+        Terrain = F.VISUAL_PROPERTIES.Terrain,
+        Sky = F.VISUAL_PROPERTIES.Sky,
+        Atmosphere = F.VISUAL_PROPERTIES.Atmosphere,
+        Clouds = F.VISUAL_PROPERTIES.Clouds,
+        BloomEffect = F.VISUAL_PROPERTIES.BloomEffect,
+        BlurEffect = F.VISUAL_PROPERTIES.BlurEffect,
+        ColorCorrectionEffect = F.VISUAL_PROPERTIES.ColorCorrectionEffect,
+        DepthOfFieldEffect = F.VISUAL_PROPERTIES.DepthOfFieldEffect,
+        SunRaysEffect = F.VISUAL_PROPERTIES.SunRaysEffect,
+        ColorGradingEffect = F.VISUAL_PROPERTIES.ColorGradingEffect,
+        ForceField = F.VISUAL_PROPERTIES.ForceField,
+        VideoFrame = F.VISUAL_PROPERTIES.VideoFrame,
+        PointLight = F.VISUAL_PROPERTIES.PointLight,
+        SpotLight = F.VISUAL_PROPERTIES.SpotLight,
+        SurfaceLight = F.VISUAL_PROPERTIES.SurfaceLight,
+        Highlight = F.VISUAL_PROPERTIES.Highlight,
+        Fire = F.VISUAL_PROPERTIES.Fire,
+        Smoke = F.VISUAL_PROPERTIES.Smoke,
+        Sparkles = F.VISUAL_PROPERTIES.Sparkles,
+        Explosion = F.VISUAL_PROPERTIES.Explosion
     }
     local fields = visualFields[className]
     if not fields and F.safeIsA(object, "BasePart") then fields = visualFields.BasePart end
@@ -7147,7 +7378,7 @@ function F.V38.observeInstance(object, className)
         or className == "Beam" or className == "Trail" or className == "AudioPlayer"
         or className == "MeshPart" or className == "Part" or className == "SpecialMesh"
         or className == "Decal" or className == "Texture" or className == "MaterialVariant"
-        or className == "SurfaceAppearance")
+        or className == "SurfaceAppearance" or F.VISUAL_RUNTIME_WATCH_CLASSES[className] == true)
     local isPhysics = SELECTION.Structure and PHYSICS_CLASSES[className]
         and className ~= "Attachment" and className ~= "Bone"
     local isTool = className == "Tool"
@@ -7155,6 +7386,9 @@ function F.V38.observeInstance(object, className)
         or className == "BindableFunction" or className == "RemoteFunction")
     if not isVisual and not isPhysics and not isTool and not isBindable then return end
     local critical = className == "Animator" or className == "Animation" or className == "Sound" or isTool
+        or F.VISUAL_ENVIRONMENT_CLASSES[className] == true
+        or className == "ParticleEmitter" or className == "Beam" or className == "Trail"
+        or className == "Fire" or className == "Smoke" or className == "Sparkles" or className == "Explosion"
     r.CriticalObserved=r.CriticalObserved or 0
     if not critical and r.ObservedCount-r.CriticalObserved >= CONFIG.V38MaxObserved then
         r.Coverage.ObserversOmitted = r.Coverage.ObserversOmitted + 1
@@ -7656,9 +7890,7 @@ function F.V38.startRuntime()
         local className = F.safeClassName(object)
         F.V38.observeInstance(object, className)
         for _, tag in ipairs(F.getTags(object)) do F.V38.watchTags(tag) end
-        if SELECTION.Visuals and (className == "ParticleEmitter" or className == "Sound"
-            or className == "Beam" or className == "Trail" or className == "Fire"
-            or className == "Smoke" or className == "Sparkles") then
+        if SELECTION.Visuals and (className == "Sound" or F.VISUAL_TRANSIENT_EFFECT_CLASSES[className] == true) then
             F.V38.addEvent("VisualCreated", object, { ClassName = className })
         end
     end)
@@ -9566,7 +9798,7 @@ function F.installCapture39()
         end
     end
     local function audio(o,phase)
-        local p=props(o,audioKeys); p.TimePosition=nil; local oid=id(o); local old=C.audio[tostring(oid)]; 
+        local p=props(o,audioKeys); p.TimePosition=nil; local oid=id(o); local old=C.audio[tostring(oid)];
         if not old or not equal(old.Properties,p) then C.audio[tostring(oid)]={Instance=ref(o),Properties=p,Time=now()}; if phase~='Initial' then emit('audio',{Id=oid,Phase=phase,Properties=p}) end end
         local raw=read(o,'SoundId') or read(o,'AssetId') or read(o,'Asset'); if raw then
             local e=catalog(C.sounds,raw,o,'Sound',p); local st=C.live[o]; local playing=read(o,'IsPlaying'); if playing==nil then playing=read(o,'Playing') end
@@ -9967,6 +10199,7 @@ function F.run()
     F.log("Static snapshot first; bounded runtime capture and verified recovery cleanup enabled")
     CONFIG.GuiCapture = SELECTION.GUI
     CONFIG.VisualCapture = SELECTION.Visuals
+    visualPerformanceStats = F.newVisualPerformanceSummary()
     CONFIG.RuntimeTrace = SELECTION.Runtime or SELECTION.InteractionResearch
     CONFIG.RuntimeTraceOutgoingRemotes = SELECTION.Runtime and SELECTION.OutgoingHook
     CONFIG.V38CaptureCallbackCalls = SELECTION.Runtime and SELECTION.CallbackTrace
