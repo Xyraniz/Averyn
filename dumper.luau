@@ -11461,8 +11461,11 @@ function F.showSelectionWindow()
     selectionGui = root
 
     local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(460, 750)
-    local width = math.min(458, math.max(260, viewport.X - 22))
-    local height = math.min(676, math.max(350, viewport.Y - 26))
+    local mobile = UserInputService.TouchEnabled and (not UserInputService.MouseEnabled or not UserInputService.KeyboardEnabled) or viewport.X < 700
+    local width = mobile and math.min(410, math.max(250, math.floor(viewport.X * 0.90)))
+        or math.min(458, math.max(260, viewport.X - 22))
+    local height = mobile and math.min(640, math.max(350, viewport.Y - 40))
+        or math.min(676, math.max(350, viewport.Y - 26))
     local compact = width < 355
 
     local backdrop = create("Frame", {
@@ -11572,10 +11575,10 @@ function F.showSelectionWindow()
         ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
     }, panel)
     create("UIListLayout", {
-        Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder
+        Padding = UDim.new(0, mobile and 10 or 7), SortOrder = Enum.SortOrder.LayoutOrder
     }, body)
-    local optionRowHeight = compact and 86 or 77
-    local advancedRowHeight = compact and 65 or 57
+    local optionRowHeight = mobile and 112 or (compact and 86 or 77)
+    local advancedRowHeight = mobile and 70 or (compact and 65 or 57)
     local categories = {
         { Key = "Structure", Icon = "folder-tree", Title = "World Structure", Description = "Instances, properties, physics, constraints and tags.", Flags = { "Structure" } },
         { Key = "GUI", Icon = "monitor", Title = "Interface Analysis", Description = "ScreenGuis, layouts, controls and UI properties.", Flags = { "GUI" } },
@@ -11654,12 +11657,42 @@ function F.showSelectionWindow()
             status.TextColor3 = subtleColor
         end
     end
+    local currentMobileRow
+    local currentMobileRowInfo
     for order, category in ipairs(categories) do
+        local cardParent = body
+        local cardRowInfo
+        if mobile then
+            if (order - 1) % 2 == 0 then
+                currentMobileRow = create("Frame", {
+                    Name = "ModuleRow_" .. tostring(math.ceil(order / 2)),
+                    BackgroundTransparency = 1, BorderSizePixel = 0,
+                    ClipsDescendants = false,
+                    Size = UDim2.new(1, -5, 0, optionRowHeight),
+                    LayoutOrder = math.ceil(order / 2)
+                }, body)
+                create("UIListLayout", {
+                    FillDirection = Enum.FillDirection.Horizontal,
+                    HorizontalAlignment = Enum.HorizontalAlignment.Left,
+                    VerticalAlignment = Enum.VerticalAlignment.Top,
+                    Padding = UDim.new(0, 10),
+                    SortOrder = Enum.SortOrder.LayoutOrder
+                }, currentMobileRow)
+                currentMobileRowInfo = { Instance = currentMobileRow, Cards = {}, Heights = {} }
+            end
+            cardParent = currentMobileRow
+            cardRowInfo = currentMobileRowInfo
+        end
         local card = create("Frame", {
             Name = category.Key, BackgroundTransparency = 1, BorderSizePixel = 0,
-            ClipsDescendants = true, Size = UDim2.new(1, -5, 0, optionRowHeight),
-            LayoutOrder = order
-        }, body)
+            ClipsDescendants = true,
+            Size = mobile and UDim2.new(0.5, -5, 0, optionRowHeight) or UDim2.new(1, -5, 0, optionRowHeight),
+            LayoutOrder = mobile and ((order - 1) % 2 + 1) or order
+        }, cardParent)
+        if mobile then
+            cardRowInfo.Heights[card] = optionRowHeight
+            table.insert(cardRowInfo.Cards, card)
+        end
         local main = round(create("TextButton", {
             Name = "Select", Text = "", BackgroundColor3 = surfaceColor,
             AutoButtonColor = false, BorderSizePixel = 0,
@@ -11668,32 +11701,35 @@ function F.showSelectionWindow()
         local mainStroke = stroke(main, darkBorder, 0.67)
         local side = round(create("Frame", {
             BackgroundColor3 = accent, BackgroundTransparency = 1,
-            BorderSizePixel = 0, Position = UDim2.fromOffset(0, 14),
-            Size = UDim2.fromOffset(3, optionRowHeight - 28)
+            BorderSizePixel = 0,
+            Position = mobile and UDim2.fromOffset(0, 10) or UDim2.fromOffset(0, 14),
+            Size = mobile and UDim2.fromOffset(3, optionRowHeight - 20) or UDim2.fromOffset(3, optionRowHeight - 28)
         }, main), 2)
         local iconBackground = round(create("Frame", {
             BackgroundColor3 = Color3.fromRGB(41, 43, 49), BorderSizePixel = 0,
-            Position = UDim2.fromOffset(12, 13), Size = UDim2.fromOffset(39, 39)
+            Position = mobile and UDim2.fromOffset(10, 10) or UDim2.fromOffset(12, 13),
+            Size = mobile and UDim2.fromOffset(31, 31) or UDim2.fromOffset(39, 39)
         }, main), 10)
-        local categoryIcon = icon(iconBackground, category.Icon, 21, Color3.fromRGB(183, 185, 194))
-        categoryIcon.Position = UDim2.new(0.5, -10.5, 0.5, -10.5)
-        local title = label(main, category.Title, compact and 11 or 13, lightText, Enum.Font.GothamBold)
-        title.Position = UDim2.fromOffset(62, 11)
-        title.Size = UDim2.new(1, category.Advanced and -152 or -110, 0, 22)
+        local categoryIcon = icon(iconBackground, category.Icon, mobile and 17 or 21, Color3.fromRGB(183, 185, 194))
+        categoryIcon.Position = UDim2.new(0.5, mobile and -8.5 or -10.5, 0.5, mobile and -8.5 or -10.5)
+        local title = label(main, category.Title, mobile and 10 or (compact and 11 or 13), lightText, Enum.Font.GothamBold)
+        title.Position = mobile and UDim2.fromOffset(10, 47) or UDim2.fromOffset(62, 11)
+        title.Size = mobile and UDim2.new(1, -20, 0, 18) or UDim2.new(1, category.Advanced and -152 or -110, 0, 22)
         title.TextTruncate = Enum.TextTruncate.AtEnd
-        local descriptionText = label(main, category.Description, compact and 10 or 11, subtleColor)
-        descriptionText.Position = UDim2.fromOffset(62, 34)
-        descriptionText.Size = UDim2.new(1, -103, 0, compact and 44 or 33)
+        local descriptionText = label(main, category.Description, mobile and 9 or (compact and 10 or 11), subtleColor)
+        descriptionText.Position = mobile and UDim2.fromOffset(10, 67) or UDim2.fromOffset(62, 34)
+        descriptionText.Size = mobile and UDim2.new(1, -20, 0, 38) or UDim2.new(1, -103, 0, compact and 44 or 33)
         descriptionText.TextWrapped = true
         descriptionText.TextYAlignment = Enum.TextYAlignment.Top
         local checkbox = round(create("Frame", {
             Name = "Checkbox", BackgroundColor3 = Color3.fromRGB(34, 35, 40),
-            BorderSizePixel = 0, Position = UDim2.new(1, -37, 0, 16),
-            Size = UDim2.fromOffset(23, 23)
+            BorderSizePixel = 0,
+            Position = mobile and UDim2.new(1, -31, 0, 14) or UDim2.new(1, -37, 0, 16),
+            Size = mobile and UDim2.fromOffset(21, 21) or UDim2.fromOffset(23, 23)
         }, main), 7)
         stroke(checkbox, Color3.fromRGB(102, 104, 112), 0.55)
-        local tick = icon(checkbox, "check", 15, Color3.fromRGB(18, 19, 22))
-        tick.Position = UDim2.new(0.5, -7.5, 0.5, -7.5)
+        local tick = icon(checkbox, "check", mobile and 13 or 15, Color3.fromRGB(18, 19, 22))
+        tick.Position = UDim2.new(0.5, mobile and -6.5 or -7.5, 0.5, mobile and -6.5 or -7.5)
         tick.Visible = false
         cards[category.Key] = {
             Row = main, RowStroke = mainStroke, SideAccent = side,
@@ -11721,11 +11757,12 @@ function F.showSelectionWindow()
             local settingsButton = round(create("TextButton", {
                 Name = "Configure", Text = "", AutoButtonColor = false,
                 BackgroundColor3 = Color3.fromRGB(45, 47, 53), BorderSizePixel = 0,
-                Position = UDim2.new(1, -72, 0, 13), Size = UDim2.fromOffset(28, 28),
+                Position = mobile and UDim2.new(1, -61, 0, 11) or UDim2.new(1, -72, 0, 13),
+                Size = mobile and UDim2.fromOffset(25, 25) or UDim2.fromOffset(28, 28),
                 ZIndex = 5
             }, card), 8)
-            local settingsIcon = icon(settingsButton, "settings-2", 16, Color3.fromRGB(185, 187, 194))
-            settingsIcon.Position = UDim2.new(0.5, -8, 0.5, -8)
+            local settingsIcon = icon(settingsButton, "settings-2", mobile and 15 or 16, Color3.fromRGB(185, 187, 194))
+            settingsIcon.Position = UDim2.new(0.5, mobile and -7.5 or -8, 0.5, mobile and -7.5 or -8)
             settingsIcon.ZIndex = 6
             settingsButton.MouseEnter:Connect(function()
                 tween(settingsButton, { BackgroundColor3 = Color3.fromRGB(67, 70, 77) })
@@ -11746,24 +11783,25 @@ function F.showSelectionWindow()
                     Size = UDim2.new(1, -10, 0, advancedRowHeight - 5),
                     Position = UDim2.fromOffset(5, 5 + (index - 1) * advancedRowHeight)
                 }, detailsFrame), 7)
-                local detailIcon = icon(row, detail.Icon, 17, subtleColor)
-                detailIcon.Position = UDim2.fromOffset(11, 13)
-                local extraTitle = label(row, detail.Title, 11, lightText, Enum.Font.GothamMedium)
-                extraTitle.Position = UDim2.fromOffset(37, 7)
-                extraTitle.Size = UDim2.new(1, -70, 0, 16)
+                local detailIcon = icon(row, detail.Icon, mobile and 15 or 17, subtleColor)
+                detailIcon.Position = mobile and UDim2.fromOffset(8, 10) or UDim2.fromOffset(11, 13)
+                local extraTitle = label(row, detail.Title, mobile and 10 or 11, lightText, Enum.Font.GothamMedium)
+                extraTitle.Position = mobile and UDim2.fromOffset(29, 6) or UDim2.fromOffset(37, 7)
+                extraTitle.Size = mobile and UDim2.new(1, -58, 0, 16) or UDim2.new(1, -70, 0, 16)
                 extraTitle.TextTruncate = Enum.TextTruncate.AtEnd
-                local extraDescription = label(row, detail.Description, 10, subtleColor)
-                extraDescription.Position = UDim2.fromOffset(37, 25)
-                extraDescription.Size = UDim2.new(1, -70, 0, advancedRowHeight - 31)
+                local extraDescription = label(row, detail.Description, mobile and 9 or 10, subtleColor)
+                extraDescription.Position = mobile and UDim2.fromOffset(29, 22) or UDim2.fromOffset(37, 25)
+                extraDescription.Size = mobile and UDim2.new(1, -58, 0, advancedRowHeight - 26) or UDim2.new(1, -70, 0, advancedRowHeight - 31)
                 extraDescription.TextWrapped = true
                 extraDescription.TextYAlignment = Enum.TextYAlignment.Top
                 local extraCheck = round(create("Frame", {
                     BackgroundColor3 = Color3.fromRGB(29, 30, 34), BorderSizePixel = 0,
-                    Position = UDim2.new(1, -29, 0, 13), Size = UDim2.fromOffset(18, 18)
+                    Position = mobile and UDim2.new(1, -25, 0, 9) or UDim2.new(1, -29, 0, 13),
+                    Size = mobile and UDim2.fromOffset(16, 16) or UDim2.fromOffset(18, 18)
                 }, row), 5)
                 stroke(extraCheck, Color3.fromRGB(99, 100, 109), 0.5)
-                local extraTick = icon(extraCheck, "check", 12, Color3.fromRGB(18, 19, 22))
-                extraTick.Position = UDim2.new(0.5, -6, 0.5, -6)
+                local extraTick = icon(extraCheck, "check", mobile and 10 or 12, Color3.fromRGB(18, 19, 22))
+                extraTick.Position = UDim2.new(0.5, mobile and -5 or -6, 0.5, mobile and -5 or -6)
                 extraTick.Visible = false
                 cards[category.Key].Details[detail.Key] = { Row = row, Check = extraCheck, Tick = extraTick }
                 row.MouseButton1Click:Connect(function()
@@ -11781,7 +11819,18 @@ function F.showSelectionWindow()
                 if expanded then detailsFrame.Visible = true end
                 tween(settingsButton, { BackgroundColor3 = expanded and Color3.fromRGB(73, 75, 82) or Color3.fromRGB(45, 47, 53) })
                 tween(settingsIcon, { Rotation = expanded and 90 or 0, ImageColor3 = expanded and accent or subtleColor }, smooth)
-                tween(card, { Size = UDim2.new(1, -5, 0, optionRowHeight + (expanded and detailHeight + 5 or 0)) }, smooth)
+                local targetHeight = optionRowHeight + (expanded and detailHeight + 5 or 0)
+                if mobile then
+                    cardRowInfo.Heights[card] = targetHeight
+                    tween(card, { Size = UDim2.new(0.5, -5, 0, targetHeight) }, smooth)
+                    local rowHeight = optionRowHeight
+                    for _, sibling in ipairs(cardRowInfo.Cards) do
+                        rowHeight = math.max(rowHeight, cardRowInfo.Heights[sibling] or optionRowHeight)
+                    end
+                    tween(cardRowInfo.Instance, { Size = UDim2.new(1, -5, 0, rowHeight) }, smooth)
+                else
+                    tween(card, { Size = UDim2.new(1, -5, 0, targetHeight) }, smooth)
+                end
                 local animation = tween(detailsFrame, { Size = UDim2.new(1, 0, 0, expanded and detailHeight or 0) }, smooth)
                 if animation and not expanded then
                     animation.Completed:Once(function()
